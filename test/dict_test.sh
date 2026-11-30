@@ -6,7 +6,10 @@ DICT_ROOT=${0:A:h:h}
 # Running the suite from inside a dictator session would otherwise leak that
 # session's id into the hook tests, which check what happens without one.
 unset DICTATOR_ID
-export DICTATOR_STATE=$(mktemp -d)
+# Without it every path below would fall back to the real registry.
+DICTATOR_STATE=$(mktemp -d) && [[ -d $DICTATOR_STATE ]] \
+  || { print -ru2 -- 'dict_test: no temporary state directory, refusing to run'; exit 1 }
+export DICTATOR_STATE
 # Its own socket, so a stray kill in here can never reach a real tmux server.
 export DICTATOR_SOCKET=dictator-test-$$
 CONFSOCK=dict-conf-$$
@@ -216,6 +219,30 @@ eq 'action verb is consumed as a flag' 3 \
    "$(DICT_PICK_LINES_ONLY=1 _dict_pick --action revive --only dead 2>/dev/null | wc -l | tr -d ' ')"
 eq 'action verb combines with multi' 4 \
    "$(DICT_PICK_LINES_ONLY=1 _dict_pick --multi --action remove 2>/dev/null | wc -l | tr -d ' ')"
+
+t 'row order'
+# Own state and a stubbed tmux, so the sessions the suite already holds stay
+# out of it. Registered worst first: registry order must not leak through.
+row_order() (
+  export DICTATOR_STATE=$(mktemp -d "$DICTATOR_STATE/order.XXXXXX") || exit 1
+  mkdir -p $DICTATOR_STATE/state
+  _dict_tmux() { print -rl -- dict-{unknown,ended,done,run-old,run-new,waiting} }
+  local id dir
+  for id in orphan dead unknown ended done run-old run-new waiting; do
+    dir=$DICTATOR_STATE; [[ $id == orphan ]] && dir=$DICTATOR_STATE/gone
+    _dict_add "{\"id\":\"$id\",\"title\":\"t\",\"dir\":\"$dir\",\"tmux\":\"dict-$id\",\"created\":\"2026-01-01T00:00:00Z\",\"note\":\"\"}"
+  done
+  # Status timestamps disagree with the state order on purpose, and run-new
+  # was created at the same moment as run-old: only its activity is newer.
+  print -r -- 'ended 2026-05-05T00:00:00Z'   > $DICTATOR_STATE/state/ended.status
+  print -r -- 'done 2026-05-04T00:00:00Z'    > $DICTATOR_STATE/state/done.status
+  print -r -- 'running 2026-03-02T00:00:00Z' > $DICTATOR_STATE/state/run-new.status
+  print -r -- 'running 2026-03-01T00:00:00Z' > $DICTATOR_STATE/state/run-old.status
+  print -r -- 'waiting 2026-02-01T00:00:00Z' > $DICTATOR_STATE/state/waiting.status
+  _dict_rows plain | cut -d $'\x1f' -f1 | tr '\n' ' '
+)
+eq 'live first, newest activity first, dead and orphan last' \
+   'waiting run-new run-old done ended unknown dead orphan ' "$(row_order)"
 
 t 'where'
 # The row for one session, id stripped, in the layout `dict ls` uses.

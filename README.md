@@ -181,6 +181,9 @@ The first four are written by the Claude Code hooks. `dead` and `orphan` are
 derived when the list is read, because after a reboot no hook will ever fire
 again.
 
+`dict ls` and the pickers list what wants you first: waiting, running, done,
+ended, then dead and orphan. Within a state, the most recently active is on top.
+
 ## How it works
 
 ### A session is a tmux session running Claude

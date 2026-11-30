@@ -289,6 +289,8 @@ _dict_trunc() {   # $1 = text, $2 = width
 # One row builder for both `dict ls` and the fzf picker, so they cannot drift.
 # Emits:  <id> \x1f <display>
 # $1 = 'color' or 'plain', $2 = optional state filter.
+# Ordered by how much a row wants you: waiting first, dead and orphan last, and
+# by most recent activity within a state.
 _dict_rows() {
   local mode=${1:-plain} only=${2:-} alive=${3:-}
   local -a raw
@@ -304,27 +306,34 @@ _dict_rows() {
   local -A sym=( running '●' waiting '◆' done '✓' ended '·' dead '✗' orphan '!' unknown '?' )
   local -A col=( running $'\e[34m' waiting $'\e[33;1m' done $'\e[32m' ended $'\e[2m'
                  dead $'\e[31;2m' orphan $'\e[35m' unknown $'\e[2m' )
+  local -A rank=( waiting 7 running 6 done 5 ended 4 unknown 3 dead 2 orphan 1 )
   local reset=$'\e[0m' dim=$'\e[2m' label_col=$'\e[36m'
   [[ $mode == color ]] || { col=(); reset=''; dim=''; label_col=''; }
 
-  local line id title repo dir tname wt created note state label
+  local line id title repo dir tname wt created note state label sline key
+  local sdir=$(_dict_state_dir)/state
   local -a keep
   integer wid=2 wst=0 wti=0 wla=0
   for line in $raw; do
     IFS=$'\t' read -r id title repo dir tname wt created note <<< "$line"
+    sline=''
+    [[ -f $sdir/$id.status ]] && sline="$(<$sdir/$id.status)"
     if [[ ! -d $dir ]]; then
       state=orphan
     elif (( ! ${live[(I)$tname]} )); then
       state=dead
     else
-      state=$(_dict_status_get $id) || state=unknown
+      state=${sline%% *}
+      [[ -n $state ]] || state=unknown
     fi
+    # ISO timestamps sort as text. No status file yet: fall back to created.
+    key="${rank[$state]:-3}${${sline#* }:-$created}"
     [[ -n $only  && $state != $only ]] && continue
     [[ -n $alive && $state == (dead|orphan) ]] && continue
     title=$(_dict_trunc "$title" 38)
     label=$(_dict_repo_label "$repo")
     [[ $wt == true ]] && label="$label ⑂"
-    keep+=("$id"$'\t'"$state"$'\t'"$title"$'\t'"$label"$'\t'"$created"$'\t'"$note")
+    keep+=("$key"$'\t'"$id"$'\t'"$state"$'\t'"$title"$'\t'"$label"$'\t'"$created"$'\t'"$note")
     (( ${#id}    > wid )) && wid=${#id}
     (( ${#state} > wst )) && wst=${#state}
     (( ${#title} > wti )) && wti=${#title}
@@ -332,8 +341,8 @@ _dict_rows() {
   done
   (( $#keep )) || return 1
 
-  for line in $keep; do
-    IFS=$'\t' read -r id state title label created note <<< "$line"
+  for line in ${(O)keep}; do
+    IFS=$'\t' read -r key id state title label created note <<< "$line"
     # Title and repository first: they are what you recognise a session by.
     # The id doubles as the branch name, so it goes last and dimmed.
     print -r -- "$id"$'\x1f'"${col[$state]:-}${sym[$state]:-?} ${(r:$wst:)state}${reset}  ${(r:$wti:)title}  ${label_col}${(r:$wla:)label}${reset}  ${dim}${(l:3:)$(_dict_age "$created")}${reset}  ${dim}${(r:$wid:)id}${reset}${note:+  ${dim}“${note}”${reset}}"
