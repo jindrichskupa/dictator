@@ -121,8 +121,8 @@ start, so your other sessions are unaffected.
 | `dict cd [id]` | move the calling shell into a session's directory |
 | `dict where [id]` | which session this shell is in — title, repository, state |
 | `dict note <id> <text>` | annotate |
-| `dict board` | every session as a card in its phase column — arrows, `<` `>` move, `c` customer, `u` no-phase column, enter switches |
-| `dict phase <id> [phase]` | where the work is: `new`, `planning`, `doing`, `review`, or `next` / `prev`; no phase prints it |
+| `dict board` | every session as a card in its phase column — arrows, `<` `>` move, `b` blocks, `c` customer, `u` no-phase column, enter switches |
+| `dict phase <id> [phase]` | where the work is: `new`, `planning`, `doing`, `review`, or `next` / `prev`; `blocked` toggles; no phase prints it |
 | `dict rename [id] [title…]` | retitle a session; the id, branch and worktree stay as they are |
 | `dict kill [id…]` | stop a session, keep it in the list |
 | `dict rm [id…]` | end sessions for good |
@@ -191,11 +191,16 @@ The state is what Claude is doing; the **phase** is where the work is, and
 only you move it: `new → planning → doing → review`. A session starts in
 `new`; closing it is `dict rm`. Sessions from before phases existed show `–`.
 
+**`blocked`** is a side track, not a step: it toggles (`dict phase <id> blocked`,
+`b` on the board, `ctrl-b` in the picker), and leaving it — the same key again,
+or `next` / `prev` — returns the work to the phase it was blocked in. It is the
+board's last column.
+
 `dict ls` and the pickers list what wants you first: waiting, running, done,
 ended, then dead and orphan. Within a state, the most recently active is on top.
 
 In the switch picker (`prefix S`), `←` / `→` move the session under the cursor
-to the previous / next phase, and `ctrl-g` toggles to **kanban order**:
+to the previous / next phase, `ctrl-b` blocks or unblocks it, and `ctrl-g` toggles to **kanban order**:
 customer, then phase, then the order above.
 
 ## How it works

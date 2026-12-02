@@ -1,11 +1,13 @@
-# dict phase <id> [new|planning|doing|review|next|prev] — where the work is.
-# No phase prints the current one. next stops at review, prev at new: closing
-# a session is `dict rm`, not a phase.
+# dict phase <id> [new|planning|doing|review|blocked|next|prev] — where the
+# work is. No phase prints the current one. next stops at review, prev at new:
+# closing a session is `dict rm`, not a phase.
+# blocked toggles: it remembers the phase the work was in, and blocked again,
+# next or prev return there. Naming another phase leaves blocked for that one.
 emulate -L zsh
 _dict_require jq || return 1
 
-local id=${1:-} want=${2:-} cur
-[[ -n $id ]] || { print -ru2 -- 'usage: dict phase <id> [new|planning|doing|review|next|prev]'; return 1 }
+local id=${1:-} want=${2:-} cur from=''
+[[ -n $id ]] || { print -ru2 -- 'usage: dict phase <id> [new|planning|doing|review|blocked|next|prev]'; return 1 }
 # The tmux session name works too (prefix < and > know only that), unless the
 # id itself happens to start with dict-.
 _dict_get $id >/dev/null 2>&1 || [[ $id != dict-* ]] || id=${id#dict-}
@@ -13,12 +15,21 @@ cur=$(_dict_phase_of $id) || { print -ru2 -- "dict: unknown session: $id"; retur
 [[ -n $want ]] || { print -r -- $cur; return 0 }
 
 integer i=${DICT_PHASES[(Ie)$cur]}
-case $want in
-  next) want=$DICT_PHASES[$(( i < $#DICT_PHASES ? i + 1 : i ))] ;;
-  prev) (( i )) || { print -r -- $cur; return 0 }
-        want=$DICT_PHASES[$(( i > 1 ? i - 1 : 1 ))] ;;
-  *) (( ${DICT_PHASES[(Ie)$want]} )) || {
-       print -ru2 -- "dict: unknown phase '$want' — one of: $DICT_PHASES next prev"; return 1 } ;;
-esac
-_dict_set $id phase $want || return 1
-print -r -- $want
+if [[ $cur == blocked && $want == (blocked|next|prev) ]]; then
+  want=$(_dict_get $id | jq -r '.blocked_from // ""')
+  (( ${DICT_PHASES[(Ie)$want]} )) || want=''
+elif [[ $want == blocked ]]; then
+  from=${cur:#–}
+else
+  case $want in
+    next) want=$DICT_PHASES[$(( i < $#DICT_PHASES ? i + 1 : i ))] ;;
+    prev) (( i )) || { print -r -- $cur; return 0 }
+          want=$DICT_PHASES[$(( i > 1 ? i - 1 : 1 ))] ;;
+    *) (( ${DICT_PHASES[(Ie)$want]} )) || {
+         print -ru2 -- "dict: unknown phase '$want' — one of: $DICT_COLUMNS next prev"; return 1 } ;;
+  esac
+fi
+# One rewrite for both fields, so a crash cannot leave a phase without its way back.
+_dict_rewrite 'if .id == $id then .phase = $p | .blocked_from = $f else . end' \
+  --arg id "$id" --arg p "$want" --arg f "$from" || return 1
+print -r -- ${want:-–}

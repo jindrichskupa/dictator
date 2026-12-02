@@ -21,7 +21,7 @@ print -r -- "    ${c}dict up${r} [id...]          revive sessions a reboot kille
 print -r -- "    ${c}dict cd${r} [id]             move this shell into a session's directory"
 print -r -- "    ${c}dict note${r} <id> <text>    annotate a session"
 print -r -- "    ${c}dict board${r}               sessions as cards in phase columns"
-print -r -- "    ${c}dict phase${r} <id> [phase]  new, planning, doing, review ${d}or next, prev${r}"
+print -r -- "    ${c}dict phase${r} <id> [phase]  new, planning, doing, review ${d}next, prev; blocked toggles${r}"
 print -r -- "    ${c}dict rename${r} [id] [title] retitle a session          ${d}the id never changes${r}"
 print -r -- "    ${c}dict kill${r} [id...]        stop any live session, keep it listed  ${d}dict up brings it back${r}"
 print -r -- "    ${c}dict rm${r} [id...]          end sessions for good      ${d}(no args: multi-select)${r}"

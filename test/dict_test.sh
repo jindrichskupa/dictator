@@ -10,6 +10,8 @@ unset DICTATOR_ID
 DICTATOR_STATE=$(mktemp -d) && [[ -d $DICTATOR_STATE ]] \
   || { print -ru2 -- 'dict_test: no temporary state directory, refusing to run'; exit 1 }
 export DICTATOR_STATE
+# The user's own ~/.config/dictator/config must not steer the suite.
+export XDG_CONFIG_HOME=$DICTATOR_STATE/xdg-empty
 # Its own socket, so a stray kill in here can never reach a real tmux server.
 export DICTATOR_SOCKET=dictator-test-$$
 CONFSOCK=dict-conf-$$
@@ -312,6 +314,8 @@ kanban_order() (
   print -r -- 'ended 2026-05-01T00:00:00Z'   > $DICTATOR_STATE/state/b-new.status
   case $1 in
     ids)  _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
+    ids-blocked) _dict_set a-doing phase blocked; _dict_set a-doing id a-blocked
+          _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
     card) _dict_cards '' '' state | grep '^a-doing'$'\x1f' ;;
     rows) _dict_rows plain '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
     show) _dict_rows plain | cut -d $'\x1f' -f2 ;;
@@ -319,6 +323,8 @@ kanban_order() (
 )
 eq 'kanban: customer, phase, then state' \
    'a-new-wait a-new-dead a-doing a-none b-new b-review ' "$(kanban_order ids)"
+eq 'kanban: blocked after review, before no phase' 'a-new-wait a-new-dead a-blocked a-none b-new b-review ' \
+   "$(kanban_order ids-blocked)"
 # Locale collation ignores the separator, so a customer whose name is a prefix
 # of another's (acme, acme-ops) would be split in two around it.
 prefix_order() (
@@ -349,7 +355,7 @@ kanban_order show | grep -q ' alpha ' && ok 'a row shows the customer' \
 
 t 'board'
 BOARD=$(DICT_BOARD_DUMP=1 dict-board 2>&1)
-eq 'board has the four phase columns' 'NEW PLANNING DOING REVIEW' \
+eq 'board has the phase columns, blocked last' 'NEW PLANNING DOING REVIEW BLOCKED' \
    "$(print -r -- $BOARD | head -1 | sed -E 's/ \([0-9]+\)//g' | tr -s ' ' | sed 's/^ //;s/ $//')"
 # The suite's sessions have no phase yet; the – column counts them all.
 eq 'board counts sessions without a phase' "$(_dict_cards | grep -c $'\x1f–\x1f' | tr -d ' ')" \
@@ -530,6 +536,27 @@ _dict_set s-orphan phase bogus
 eq 'unknown stored value is dash' '–'        "$(_dict_phase_of s-orphan)"
 eq 'next from an unknown value'   'new'      "$(dict-phase s-orphan next)"
 eq 'title survives a phase change' 'a better name' "$(_dict_get s-dead | jq -r .title)"
+
+# blocked is a side track, not a step: it toggles, and leaving it returns to
+# the phase the work was in.
+dict-phase s-dead doing >/dev/null
+eq 'block'                          'blocked' "$(dict-phase s-dead blocked)"
+eq 'blocked reads back'             'blocked' "$(_dict_phase_of s-dead)"
+eq 'blocking again unblocks'        'doing'   "$(dict-phase s-dead blocked)"
+dict-phase s-dead blocked >/dev/null
+eq 'next on a blocked card unblocks' 'doing'  "$(dict-phase s-dead next)"
+dict-phase s-dead blocked >/dev/null
+eq 'prev on a blocked card unblocks' 'doing'  "$(dict-phase s-dead prev)"
+dict-phase s-dead blocked >/dev/null
+eq 'naming a phase leaves blocked'  'review'  "$(dict-phase s-dead review)"
+eq 'and forgets where it was'       'review'  "$(dict-phase s-dead next)"
+dict-phase s-dead blocked >/dev/null; dict-phase s-dead blocked >/dev/null
+eq 'unblock after a named phase returns there' 'review' "$(_dict_phase_of s-dead)"
+# Blocking work that never had a phase brings it back to none.
+eq 'block from no phase'            'blocked' "$(dict-phase a-2 blocked)"
+eq 'unblock to no phase'            '–'       "$(dict-phase a-2 blocked)"
+_dict_set a-2 phase ''
+dict-phase s-dead new >/dev/null
 
 t 'worktree safety'
 # A clean worktree whose commits are all on main is safe to delete.

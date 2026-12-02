@@ -5,7 +5,7 @@
 emulate -L zsh
 _dict_require jq || return 1
 
-local -a phases=($DICT_PHASES) cards f
+local -a phases=($DICT_COLUMNS) cards f
 local S=$'\x1f'
 _board_load() { cards=(${(f)"$(_dict_cards)"}) }
 _board_load
@@ -33,6 +33,7 @@ integer col=1 row=1
 # Declared once, here: a bare `local x` on a name already set prints `x=value`
 # (typeset_silent is off under emulate zsh), which lands on the curses screen.
 local c line now cur head t1 t2
+local -A verb
 local -a cols ids list names
 local -A members
 integer i k h w cw fit x n top y
@@ -93,7 +94,7 @@ integer i k h w cw fit x n top y
       done
       (( $#list > top + fit )) && { zcurses move stdscr $(( h - 2 )) $x; zcurses string stdscr "↓ $(( $#list - top - fit )) more" }
     done
-    local foot='arrows select   < > phase   c customer   u no-phase column   r refresh   enter switch   q quit'
+    local foot='arrows select   < > phase   b blocked   c customer   u no-phase column   r refresh   enter switch   q quit'
     zcurses move stdscr $(( h - 1 )) 1
     zcurses string stdscr "${foot[1,w-2]}"
     zcurses refresh stdscr
@@ -115,9 +116,10 @@ integer i k h w cw fit x n top y
          k=${names[(Ie)$cust]}
          cust=$names[$(( k % $#names + 1 ))]; row=1 ;;
       r) _board_load ;;
-      '<'|'>')
+      '<'|'>'|b)
          [[ -n $cur ]] || continue
-         now=$(dict-phase $cur ${${key:#<}:+next}${${key:#>}:+prev} 2>/dev/null) || continue
+         verb=( '<' prev '>' next b blocked )
+         now=$(dict-phase $cur $verb[$key] 2>/dev/null) || continue
          _board_load
          [[ $now == – ]] || { [[ -z $unsorted ]] && col=${phases[(Ie)$now]} || col=$(( ${phases[(Ie)$now]} + 1 )) }
          moved=$cur ;;

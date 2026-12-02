@@ -120,12 +120,15 @@ _dict_set() {
 # Not the state, which is what Claude is doing. No phase, or one this version
 # does not know, reads as –.
 DICT_PHASES=(new planning doing review)
+# blocked is a side track, not a step: next and prev never land on it. It is
+# the last column, and leaving it returns to the phase recorded in blocked_from.
+DICT_COLUMNS=($DICT_PHASES blocked)
 
 _dict_phase_of() {   # $1 = id
   local p
   p=$(_dict_get "$1") || return 1
   p=$(print -r -- $p | jq -r '.phase // ""')
-  (( ${DICT_PHASES[(Ie)$p]} )) && print -r -- $p || print -r -- '–'
+  (( ${DICT_COLUMNS[(Ie)$p]} )) && print -r -- $p || print -r -- '–'
 }
 
 _dict_remove() { _dict_rewrite 'select(.id != $id)' --arg id "$1" }
@@ -405,7 +408,7 @@ _dict_cards() {
     fi
     [[ -n $only  && $state != $only ]] && continue
     [[ -n $alive && $state == (dead|orphan) ]] && continue
-    (( ${DICT_PHASES[(Ie)$phase]} )) || phase='–'
+    (( ${DICT_COLUMNS[(Ie)$phase]} )) || phase='–'
     _dict_customer "$repo" $roots >/dev/null
     label=$(_dict_repo_label "$repo" $roots)
     [[ $wt == true ]] && label="$label ⑂"
@@ -422,7 +425,7 @@ _dict_cards() {
     integer n=0
     for line in $keep; do
       f=("${(@ps:\x1f:)line}")
-      k+=("${(L)f[4]}$S${${DICT_PHASES[(Ie)$f[3]]}/#%0/9}$S${(l:6::0:)$(( ++n ))}"$'\t'"$line")
+      k+=("${(L)f[4]}$S${${DICT_COLUMNS[(Ie)$f[3]]}/#%0/9}$S${(l:6::0:)$(( ++n ))}"$'\t'"$line")
     done
     # Byte order: locale collation ignores the \x1f, which would split a
     # customer whose name is a prefix of another's (acme, acme-ops).
@@ -445,7 +448,7 @@ _dict_rows() {
   local -A sym=( running '●' waiting '◆' done '✓' ended '·' dead '✗' orphan '!' unknown '?' )
   local -A col=( running $'\e[34m' waiting $'\e[33;1m' done $'\e[32m' ended $'\e[2m'
                  dead $'\e[31;2m' orphan $'\e[35m' unknown $'\e[2m' )
-  local -A pcol=( new $'\e[36m' planning $'\e[35m' doing $'\e[34;1m' review $'\e[33m' )
+  local -A pcol=( new $'\e[36m' planning $'\e[35m' doing $'\e[34;1m' review $'\e[33m' blocked $'\e[31;1m' )
   local reset=$'\e[0m' dim=$'\e[2m' label_col=$'\e[36m'
   [[ $mode == color ]] || { col=(); pcol=(); reset=''; dim=''; label_col=''; }
 
@@ -537,11 +540,12 @@ _dict_pick() {
     local reload="reload(zsh -fc \"$src; _dict_pick_reload ${(q)ofile}\")"
     keys=(--bind "right:execute-silent(zsh -fc \"$src; dict-phase {1} next\")+$reload"
           --bind "left:execute-silent(zsh -fc \"$src; dict-phase {1} prev\")+$reload"
+          --bind "ctrl-b:execute-silent(zsh -fc \"$src; dict-phase {1} blocked\")+$reload"
           --bind "ctrl-g:execute-silent(zsh -fc \"$src; _dict_pick_toggle ${(q)ofile}\")+$reload")
     # The cursor follows the session, not the line number, across a reload.
     # An fzf that predates --id-nth would refuse to start at all if given it.
     fzf --help 2>/dev/null | grep -q -- --id-nth && keys+=(--track --id-nth=1)
-    header="type to filter      ←/→  phase      ctrl-g  kanban order      enter  $action      esc  cancel"
+    header="type to filter      ←/→  phase      ctrl-b  blocked      ctrl-g  kanban order      enter  $action      esc  cancel"
   fi
 
   print -rl -- $rows \
