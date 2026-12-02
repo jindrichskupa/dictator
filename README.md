@@ -121,6 +121,8 @@ start, so your other sessions are unaffected.
 | `dict cd [id]` | move the calling shell into a session's directory |
 | `dict where [id]` | which session this shell is in — title, repository, state |
 | `dict note <id> <text>` | annotate |
+| `dict board` | every session as a card in its phase column — arrows, `<` `>` move, `c` customer, `u` no-phase column, enter switches |
+| `dict phase <id> [phase]` | where the work is: `new`, `planning`, `doing`, `review`, or `next` / `prev`; no phase prints it |
 | `dict rename [id] [title…]` | retitle a session; the id, branch and worktree stay as they are |
 | `dict kill [id…]` | stop a session, keep it in the list |
 | `dict rm [id…]` | end sessions for good |
@@ -137,6 +139,8 @@ not affect your other tmux sessions.
 |---|---|
 | `prefix N` | new session |
 | `prefix S` | switch — fzf, with a live preview of each pane |
+| `prefix B` | the board — `dict board` |
+| `prefix >` / `prefix <` | this session's next / previous phase |
 | `prefix A` | adopt — fzf over recent conversations, previewing each transcript |
 | `prefix R` | rename a session (title only) |
 | `prefix K` | stop a session (reversible) |
@@ -181,8 +185,18 @@ The first four are written by the Claude Code hooks. `dead` and `orphan` are
 derived when the list is read, because after a reboot no hook will ever fire
 again.
 
+## Phases
+
+The state is what Claude is doing; the **phase** is where the work is, and
+only you move it: `new → planning → doing → review`. A session starts in
+`new`; closing it is `dict rm`. Sessions from before phases existed show `–`.
+
 `dict ls` and the pickers list what wants you first: waiting, running, done,
 ended, then dead and orphan. Within a state, the most recently active is on top.
+
+In the switch picker (`prefix S`), `←` / `→` move the session under the cursor
+to the previous / next phase, and `ctrl-g` toggles to **kanban order**:
+customer, then phase, then the order above.
 
 ## How it works
 
@@ -312,12 +326,28 @@ status bar, a script — is another reader of the same data, not a rewrite.
 | `DICTATOR_SOCKET` | `dictator` — the tmux socket name |
 | `DICTATOR_TEMPLATE` | `<clone>/tmux/dictator.conf` — the tmux config template |
 | `DICTATOR_CONF` | `$DICTATOR_STATE/tmux.conf` — the generated file tmux loads |
+| `DICTATOR_VIEW` | `picker` — what `prefix S` (a bare `dict sw`) opens; `board` for the board |
+| `DICTATOR_CUSTOMERS` | empty — path prefix → customer name, see below |
 
 Set them in `~/.config/dictator/config`, which is sourced if present:
 
 ```zsh
 DICTATOR_ROOTS=(~/code ~/work ~/src)
 ```
+
+Every session also has a **customer**: by default the organisation in its path
+(`gitlab.com/acme/api` → `acme`). Name them yourself with a map of path prefixes,
+relative to your home directory; the longest match wins:
+
+```zsh
+DICTATOR_CUSTOMERS=(
+  Src/gitlab.acme.io                  ACME
+  Src/ssh.dev.azure.com/v3/globex     Globex
+)
+```
+
+A plain assignment, no `typeset`: the config is sourced inside a function, and
+`typeset` there would make the map local to it.
 
 Repository discovery looks for `.git` under those roots, up to six levels deep,
 so both `~/work/client/project` and `~/src/host/org/repo` are found. A `.git`

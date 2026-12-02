@@ -116,6 +116,18 @@ _dict_set() {
     --arg id "$1" --arg k "$2" --arg v "$3"
 }
 
+# The phase is where the work is, set by hand: new → planning → doing → review.
+# Not the state, which is what Claude is doing. No phase, or one this version
+# does not know, reads as –.
+DICT_PHASES=(new planning doing review)
+
+_dict_phase_of() {   # $1 = id
+  local p
+  p=$(_dict_get "$1") || return 1
+  p=$(print -r -- $p | jq -r '.phase // ""')
+  (( ${DICT_PHASES[(Ie)$p]} )) && print -r -- $p || print -r -- '–'
+}
+
 _dict_remove() { _dict_rewrite 'select(.id != $id)' --arg id "$1" }
 
 _dict_status_set() { print -r -- "$2 $(_dict_now)" > "$(_dict_status_file $1)" }
@@ -157,18 +169,79 @@ _dict_state_of() {
   print -r -- "$s"
 }
 
-_dict_roots() {
+# The config is sourced inside a function, where a bare assignment to an
+# undeclared name would make a plain array of the customer map: declaring it
+# here, globally, is what lets `DICTATOR_CUSTOMERS=(…)` in the config work.
+(( ${+DICTATOR_CUSTOMERS} )) || typeset -gA DICTATOR_CUSTOMERS
+
+# Sourced on every call, so an edit takes effect without a reload. A config that
+# aborts whatever sources it (${x:?}, exit) is tried in a subshell first and
+# skipped; its status is otherwise ignored — a last line like `[[ -d x ]] && …`
+# returns 1 and is perfectly fine.
+typeset -ga _dict_cfg_map
+_dict_config() {
+  _dict_config_source
+  # The config's own `typeset -A DICTATOR_CUSTOMERS=(…)` was local to
+  # _dict_config_source and is gone; what it held came back in _dict_cfg_map.
+  DICTATOR_CUSTOMERS=("${(@)_dict_cfg_map}")
+  return 0
+}
+_dict_config_source() {
   local cfg=${XDG_CONFIG_HOME:-$HOME/.config}/dictator/config
-  [[ -r $cfg ]] && source $cfg
+  if [[ -r $cfg ]]; then
+    if ( source $cfg; exit 0 ) >/dev/null 2>&1; then
+      source $cfg
+    else
+      print -ru2 -- "dict: $cfg aborts when sourced, ignoring it"
+    fi
+  fi
+  _dict_cfg_map=("${(@kv)DICTATOR_CUSTOMERS}")
+}
+
+# The roots as configured, without re-reading the config: for callers that
+# already ran _dict_config and would otherwise warn about a bad one twice.
+_dict_roots_now() {
   # Not ${DICTATOR_ROOTS:-a b}: zsh does no word splitting, so that default
   # would expand to a single element containing a space.
-  local -a roots
   if (( ${+DICTATOR_ROOTS} )) && (( ${#DICTATOR_ROOTS} )); then
-    roots=($DICTATOR_ROOTS)
+    print -rl -- $DICTATOR_ROOTS
   else
-    roots=($HOME/Work $HOME/Src)
+    print -rl -- $HOME/Work $HOME/Src
   fi
-  print -rl -- $roots
+}
+
+_dict_roots() {
+  _dict_config
+  _dict_roots_now
+}
+
+# Who the work is for: the longest DICTATOR_CUSTOMERS prefix (relative to
+# $HOME, ending at a /), else the organisation in the path — the second segment
+# under a root when the first is a host (gitlab.com/org/…), the first otherwise.
+# Sets REPLY and prints it; per-row callers pass the roots and discard the
+# output, so a listing costs no fork per session.
+_dict_customer() {   # $1 = repo path, rest = roots (default: _dict_roots)
+  emulate -L zsh
+  local repo=${1%/} rel=${1#$HOME/} p best='' rt; shift
+  local -a roots=("$@") seg
+  (( $#roots )) || roots=(${(f)"$(_dict_roots)"})
+  local key name
+  # Keys as written: relative to $HOME, or absolute (~ expands in the config),
+  # with or without a trailing /.
+  for key name in "${(@kv)DICTATOR_CUSTOMERS}"; do
+    p=${${key%/}#$HOME/}
+    [[ $rel == $p || $rel == $p/* ]] && (( $#p > $#best )) && { best=$p; REPLY=$name }
+  done
+  if [[ -n $best ]]; then
+    :
+  else
+    for rt in $roots; do
+      [[ $repo == $rt/* ]] && { repo=${repo#$rt/}; break }
+    done
+    seg=(${(s:/:)repo})
+    if [[ $seg[1] == *.* && $#seg -ge 2 ]]; then REPLY=$seg[2]; else REPLY=${seg[1]:--}; fi
+  fi
+  print -r -- $REPLY
 }
 
 # `-name .git` matches both a directory (normal clone) and a file (worktree).
@@ -231,10 +304,12 @@ _dict_worktree_add() {
 # "acme/api", ~/Src/gitlab.com/contoso/cms/backend is "contoso/cms/
 # backend". Strip the configured root first — it is the same on every row and
 # identifies nothing — then keep up to three components that fit.
-_dict_repo_label() {
+_dict_repo_label() {   # $1 = path, rest = roots (default: _dict_roots)
   local r=${1%/} cand rt
+  local -a roots=("${@[2,-1]}")
+  (( $#roots )) || roots=(${(f)"$(_dict_roots)"})
   [[ -n $r ]] || { print -r -- '-'; return }
-  for rt in ${(f)"$(_dict_roots)"}; do
+  for rt in $roots; do
     [[ $r == $rt/* ]] && { r=${r#$rt/}; break }
   done
   local -a parts
@@ -286,36 +361,38 @@ _dict_trunc() {   # $1 = text, $2 = width
   print -r -- "${s[1,$2-1]}…"
 }
 
-# One row builder for both `dict ls` and the fzf picker, so they cannot drift.
-# Emits:  <id> \x1f <display>
-# $1 = 'color' or 'plain', $2 = optional state filter.
-# Ordered by how much a row wants you: waiting first, dead and orphan last, and
-# by most recent activity within a state.
-_dict_rows() {
-  local mode=${1:-plain} only=${2:-} alive=${3:-}
+# Every session as raw fields, one pass, shared by the picker, `dict ls` and
+# `dict board` so the views cannot disagree. Emits, \x1f-separated (not tabs:
+# `read` collapses empty tab fields, and the title is free text):
+#   id state phase customer title label age note
+# $1 = optional state filter, $2 = non-empty drops dead and orphan,
+# $3 = order: 'state' (default) — what wants you first: waiting on top, dead
+#      and orphan last, most recent activity first within a state; or
+#      'kanban' — customer, then phase (no phase last), then the state order.
+_dict_cards() {
+  local only=${1:-} alive=${2:-} order=${3:-state}
+  local S=$'\x1f'
   local -a raw
-  raw=(${(f)"$(_dict_all 2>/dev/null | jq -r '[.id, (.title // ""), (.repo // .dir // ""), (.dir // ""), (.tmux // ""), (.worktree | tostring), (.created // ""), (.note // "")] | @tsv')"})
+  raw=(${(f)"$(_dict_all 2>/dev/null | jq -r '[.id, (.title // ""), (.repo // .dir // ""), (.dir // ""),
+      (.tmux // ""), (.worktree | tostring), (.created // ""), (.note // ""), (.phase // "")]
+      | map(tostring | gsub("[\t\n\u001f]"; " ")) | join("\u001f")')"})
   (( $#raw )) || return 1
 
   # One tmux query for the whole table, not one per row. _dict_state_of stays
   # for single lookups; here it would cost a jq scan and a tmux round trip per
   # session, which is what made `dict ls` feel slow in a popup.
-  local -a live
+  local -a live roots
   live=(${(f)"$(_dict_tmux list-sessions -F '#S' 2>/dev/null)"})
+  _dict_config
+  roots=(${(f)"$(_dict_roots_now)"})
 
-  local -A sym=( running '●' waiting '◆' done '✓' ended '·' dead '✗' orphan '!' unknown '?' )
-  local -A col=( running $'\e[34m' waiting $'\e[33;1m' done $'\e[32m' ended $'\e[2m'
-                 dead $'\e[31;2m' orphan $'\e[35m' unknown $'\e[2m' )
   local -A rank=( waiting 7 running 6 done 5 ended 4 unknown 3 dead 2 orphan 1 )
-  local reset=$'\e[0m' dim=$'\e[2m' label_col=$'\e[36m'
-  [[ $mode == color ]] || { col=(); reset=''; dim=''; label_col=''; }
-
-  local line id title repo dir tname wt created note state label sline key
   local sdir=$(_dict_state_dir)/state
-  local -a keep
-  integer wid=2 wst=0 wti=0 wla=0
+  local line id title repo dir tname wt created note phase state sline label
+  local -a f keep
   for line in $raw; do
-    IFS=$'\t' read -r id title repo dir tname wt created note <<< "$line"
+    f=("${(@ps:\x1f:)line}")
+    id=$f[1] title=$f[2] repo=$f[3] dir=$f[4] tname=$f[5] wt=$f[6] created=$f[7] note=$f[8] phase=$f[9]
     sline=''
     [[ -f $sdir/$id.status ]] && sline="$(<$sdir/$id.status)"
     if [[ ! -d $dir ]]; then
@@ -326,26 +403,75 @@ _dict_rows() {
       state=${sline%% *}
       [[ -n $state ]] || state=unknown
     fi
-    # ISO timestamps sort as text. No status file yet: fall back to created.
-    key="${rank[$state]:-3}${${sline#* }:-$created}"
     [[ -n $only  && $state != $only ]] && continue
     [[ -n $alive && $state == (dead|orphan) ]] && continue
-    title=$(_dict_trunc "$title" 38)
-    label=$(_dict_repo_label "$repo")
+    (( ${DICT_PHASES[(Ie)$phase]} )) || phase='–'
+    _dict_customer "$repo" $roots >/dev/null
+    label=$(_dict_repo_label "$repo" $roots)
     [[ $wt == true ]] && label="$label ⑂"
-    keep+=("$key"$'\t'"$id"$'\t'"$state"$'\t'"$title"$'\t'"$label"$'\t'"$created"$'\t'"$note")
-    (( ${#id}    > wid )) && wid=${#id}
-    (( ${#state} > wst )) && wst=${#state}
-    (( ${#title} > wti )) && wti=${#title}
-    (( ${#label} > wla )) && wla=${#label}
+    # ISO timestamps sort as text. No status file yet: fall back to created.
+    keep+=("${rank[$state]:-3}${${sline#* }:-$created}"$'\t'"$id$S$state$S$phase$S$REPLY$S$title$S$label$S$(_dict_age "$created")$S$note")
   done
   (( $#keep )) || return 1
+  keep=(${(O)keep})
+  keep=(${keep#*$'\t'})
 
-  for line in ${(O)keep}; do
-    IFS=$'\t' read -r key id state title label created note <<< "$line"
+  if [[ $order == kanban ]]; then
+    # Stable on top of the state order: its position is the last key.
+    local -a k
+    integer n=0
+    for line in $keep; do
+      f=("${(@ps:\x1f:)line}")
+      k+=("${(L)f[4]}$S${${DICT_PHASES[(Ie)$f[3]]}/#%0/9}$S${(l:6::0:)$(( ++n ))}"$'\t'"$line")
+    done
+    # Byte order: locale collation ignores the \x1f, which would split a
+    # customer whose name is a prefix of another's (acme, acme-ops).
+    local LC_ALL=C
+    keep=(${(o)k})
+    keep=(${keep#*$'\t'})
+  fi
+  print -rl -- $keep
+}
+
+# One row builder for both `dict ls` and the fzf picker, so they cannot drift.
+# Emits:  <id> \x1f <display>
+# $1 = 'color' or 'plain'; the rest as _dict_cards.
+_dict_rows() {
+  local mode=${1:-plain}; shift
+  local -a cards
+  cards=(${(f)"$(_dict_cards "$@")"})
+  (( $#cards )) || return 1
+
+  local -A sym=( running '●' waiting '◆' done '✓' ended '·' dead '✗' orphan '!' unknown '?' )
+  local -A col=( running $'\e[34m' waiting $'\e[33;1m' done $'\e[32m' ended $'\e[2m'
+                 dead $'\e[31;2m' orphan $'\e[35m' unknown $'\e[2m' )
+  local -A pcol=( new $'\e[36m' planning $'\e[35m' doing $'\e[34;1m' review $'\e[33m' )
+  local reset=$'\e[0m' dim=$'\e[2m' label_col=$'\e[36m'
+  [[ $mode == color ]] || { col=(); pcol=(); reset=''; dim=''; label_col=''; }
+
+  local line id state phase cust title label age note
+  local -a f
+  integer wid=2 wst=0 wph=1 wcu=1 wti=0 wla=0
+  for line in $cards; do
+    f=("${(@ps:\x1f:)line}")
+    (( ${#f[1]} > wid )) && wid=${#f[1]}
+    (( ${#f[2]} > wst )) && wst=${#f[2]}
+    (( ${#f[3]} > wph )) && wph=${#f[3]}
+    (( ${#f[4]} > wcu )) && wcu=${#f[4]}
+    (( ${#f[5]} > wti )) && wti=${#f[5]}
+    (( ${#f[6]} > wla )) && wla=${#f[6]}
+  done
+  (( wti > 38 )) && wti=38
+  (( wcu > 12 )) && wcu=12
+
+  for line in $cards; do
+    f=("${(@ps:\x1f:)line}")
+    id=$f[1] state=$f[2] phase=$f[3] cust=$f[4] label=$f[6] age=$f[7] note=$f[8]
+    title=$(_dict_trunc "$f[5]" 38)
+    cust=$(_dict_trunc "$cust" 12)
     # Title and repository first: they are what you recognise a session by.
     # The id doubles as the branch name, so it goes last and dimmed.
-    print -r -- "$id"$'\x1f'"${col[$state]:-}${sym[$state]:-?} ${(r:$wst:)state}${reset}  ${(r:$wti:)title}  ${label_col}${(r:$wla:)label}${reset}  ${dim}${(l:3:)$(_dict_age "$created")}${reset}  ${dim}${(r:$wid:)id}${reset}${note:+  ${dim}“${note}”${reset}}"
+    print -r -- "$id"$'\x1f'"${col[$state]:-}${sym[$state]:-?} ${(r:$wst:)state}${reset}  ${pcol[$phase]:-$dim}${(r:$wph:)phase}${reset}  ${(r:$wti:)title}  ${(r:$wcu:)cust}  ${label_col}${(r:$wla:)label}${reset}  ${dim}${(l:3:)age}${reset}  ${dim}${(r:$wid:)id}${reset}${note:+  ${dim}“${note}”${reset}}"
   done
 }
 
@@ -355,9 +481,12 @@ _dict_rows() {
 _dict_pick() {
   # The verb names the dialog and the enter key: one picker serves sw, kill,
   # rm, up, rename and cd, and they are indistinguishable without it.
-  local query='' only='' multi='' alive='' action=switch
+  local query='' only='' multi='' alive='' action=switch kanban=''
   while (( $# )); do
     case $1 in
+      # ←/→ move the phase, ctrl-g toggles state / kanban order. Only for the
+      # switch picker: a kill or rm dialog has no business moving work.
+      --kanban-keys) kanban=yes; shift ;;
       --multi)  multi=--multi; shift ;;
       --action) action=$2; shift 2 ;;
       --only)  only=$2; shift 2 ;;
@@ -368,8 +497,13 @@ _dict_pick() {
     esac
   done
 
+  # The order outlives each reload, which runs in a fresh shell: a file per
+  # picker, gone when it closes.
+  local ofile=$(_dict_state_dir)/pick-order.$$ order=state
+  [[ -n $kanban && -z ${DICT_PICK_LINES_ONLY:-} ]] && { print -r -- state > $ofile; trap "rm -f ${(q)ofile}" EXIT }
+
   local -a rows
-  rows=(${(f)"$(_dict_rows color "$only" "$alive")"}) || true
+  rows=(${(f)"$(_dict_rows color "$only" "$alive" $order)"}) || true
   (( $#rows )) || {
     print -ru2 -- "dict: no ${alive:+running }sessions${only:+ in state '$only'}"
     return 1
@@ -396,13 +530,30 @@ _dict_pick() {
   local -a decisive
   [[ -n $query && -z $multi ]] && decisive=(--select-1 --exit-0)
 
+  # fzf runs these in their own shells, which have no functions: source first.
+  local -a keys
+  if [[ -n $kanban ]]; then
+    local src="source ${(q)DICTATOR_HOME}/dictator.plugin.zsh"
+    local reload="reload(zsh -fc \"$src; _dict_pick_reload ${(q)ofile}\")"
+    keys=(--bind "right:execute-silent(zsh -fc \"$src; dict-phase {1} next\")+$reload"
+          --bind "left:execute-silent(zsh -fc \"$src; dict-phase {1} prev\")+$reload"
+          --bind "ctrl-g:execute-silent(zsh -fc \"$src; _dict_pick_toggle ${(q)ofile}\")+$reload")
+    # The cursor follows the session, not the line number, across a reload.
+    # An fzf that predates --id-nth would refuse to start at all if given it.
+    fzf --help 2>/dev/null | grep -q -- --id-nth && keys+=(--track --id-nth=1)
+    header="type to filter      ←/→  phase      ctrl-g  kanban order      enter  $action      esc  cancel"
+  fi
+
   print -rl -- $rows \
     | _dict_fzf "$action" "$header" \
-        --delimiter=$'\x1f' --with-nth=2 $multi --query="$query" $decisive \
+        --delimiter=$'\x1f' --with-nth=2 $multi --query="$query" $decisive $keys \
         --preview=$preview_cmd \
         --preview-window='right,50%,border-left,follow,<220(down,55%,border-top,follow)' \
     | cut -d $'\x1f' -f1
 }
+
+_dict_pick_reload() { _dict_rows color '' '' "$(<$1)" }   # $1 = order file
+_dict_pick_toggle() { [[ $(<$1) == kanban ]] && print -r -- state > $1 || print -r -- kanban > $1 }
 
 # The projects directory name is derived from the path *and* a hash, so it is
 # cheaper to search for the transcript than to recompute the slug.

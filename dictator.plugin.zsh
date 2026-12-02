@@ -12,7 +12,7 @@ source $DICTATOR_HOME/lib/core.zsh
 
 # Filtered first: `dict reload` sources this file again.
 fpath=($DICTATOR_HOME/functions ${fpath:#$DICTATOR_HOME/functions})
-autoload -Uz dict-new dict-adopt dict-ls dict-sw dict-up dict-rm dict-note dict-rename dict-cd dict-prune dict-help dict-kill dict-where
+autoload -Uz dict-new dict-adopt dict-ls dict-sw dict-up dict-rm dict-note dict-phase dict-board dict-rename dict-cd dict-prune dict-help dict-kill dict-where
 
 # lib/core.zsh is sourced once per shell, while functions/ is autoloaded fresh
 # from disk on every call. Editing the library therefore leaves running shells
@@ -50,7 +50,7 @@ dict() {
   local cmd=${1:-ls}
   (( $# )) && shift
   case $cmd in
-    new|adopt|ls|sw|up|rm|note|rename|cd|prune|kill|where) dict-$cmd "$@" ;;
+    new|adopt|ls|sw|up|rm|note|phase|board|rename|cd|prune|kill|where) dict-$cmd "$@" ;;
     reload)                  dict-reload ;;
     help|-h|--help|'-?')     dict-help ;;
     *) print -ru2 -- "dict: unknown command: $cmd"; dict-help; return 1 ;;

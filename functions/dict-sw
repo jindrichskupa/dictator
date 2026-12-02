@@ -4,8 +4,15 @@ emulate -L zsh
 _dict_require tmux fzf jq || return 1
 
 local id=${1:-}
+# DICTATOR_VIEW=board makes a bare `dict sw` — prefix S — open the board. An id
+# or a query is always the picker: the board's own enter is `dict sw <id>`.
+_dict_config
+if (( ! $# )) && [[ ${DICTATOR_VIEW:-picker} == board ]]; then
+  dict-board
+  return
+fi
 if [[ -z $id ]] || ! _dict_get $id >/dev/null 2>&1; then
-  id=$(_dict_pick --action switch "$id") || return 1
+  id=$(_dict_pick --action switch --kanban-keys "$id") || return 1
 fi
 [[ -n $id ]] || return 1
 

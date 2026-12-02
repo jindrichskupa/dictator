@@ -55,7 +55,7 @@ _dict_add "$(jq -nc \
   --arg id "$id" --arg title "$title" --arg repo "$repo" --arg dir "$dir" \
   --arg tmux "dict-$id" --arg cs "$uuid" --arg created "$(_dict_now)" \
   '{id:$id,title:$title,repo:$repo,dir:$dir,tmux:$tmux,claude_session:$cs,
-    worktree:false,branch:"-",created:$created,note:""}')"
+    worktree:false,branch:"-",created:$created,note:"",phase:"new"}')"
 
 _dict_revive $id || return 1
 [[ -n ${DICT_REVIVE_DRY_RUN:-} ]] && return 0

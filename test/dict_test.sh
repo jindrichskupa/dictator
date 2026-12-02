@@ -172,6 +172,52 @@ eq 'a rescan survives exotic glob options' 3 \
 eq 'default roots are two separate paths' 2 \
    "$(DICTATOR_ROOTS=() _dict_roots | wc -l | tr -d ' ')"
 
+t 'customer'
+CROOTS=($HOME/Src $HOME/Work)
+DICTATOR_CUSTOMERS=( Src/gitlab.acme.io ACME  Src/gitlab.acme.io/infra/teas TEAS )
+eq 'prefix match'                  ACME    "$(_dict_customer $HOME/Src/gitlab.acme.io/app/api $CROOTS)"
+eq 'longest prefix wins'           TEAS    "$(_dict_customer $HOME/Src/gitlab.acme.io/infra/teas/tf $CROOTS)"
+eq 'the prefix itself matches'     ACME    "$(_dict_customer $HOME/Src/gitlab.acme.io $CROOTS)"
+eq 'prefix must end at a /'        org     "$(_dict_customer $HOME/Src/gitlab.acme.iox/org/x $CROOTS)"
+eq 'host path falls back to org'   globex  "$(_dict_customer $HOME/Src/github.com/globex/web $CROOTS)"
+eq 'plain path falls back to first dir' initech "$(_dict_customer $HOME/Work/initech/api $CROOTS)"
+eq 'outside every root'            opt "$(_dict_customer /opt/elsewhere/x $CROOTS)"
+eq 'empty path'                    '-'     "$(_dict_customer '' $CROOTS)"
+_dict_customer $HOME/Src/gitlab.acme.io/app >/dev/null $CROOTS
+eq 'REPLY carries it without a fork' ACME "$REPLY"
+DICTATOR_CUSTOMERS=()
+eq 'no map at all still works'     globex  "$(_dict_customer $HOME/Src/github.com/globex/web $CROOTS)"
+# The config is sourced inside a function: the map must still land globally,
+# and a config that does not even parse must cost the map, not the listing.
+CFGDIR=$DICTATOR_STATE/xdg
+mkdir -p $CFGDIR/dictator
+print -r -- 'DICTATOR_CUSTOMERS=( Src/gitlab.acme.io FROMCFG )' > $CFGDIR/dictator/config
+eq 'config map is read' FROMCFG \
+   "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config; _dict_customer $HOME/Src/gitlab.acme.io/a $CROOTS)"
+print -r -- 'this is not zsh (' > $CFGDIR/dictator/config
+eq 'broken config falls back' globex \
+   "$(XDG_CONFIG_HOME=$CFGDIR; DICTATOR_CUSTOMERS=(); _dict_config 2>/dev/null; _dict_customer $HOME/Src/github.com/globex/web $CROOTS)"
+# A config whose last command returns non-zero worked fine: no warning.
+print -r -- '[[ -d /nonexistent ]] && DICTATOR_ROOTS+=(/nonexistent)' > $CFGDIR/dictator/config
+eq 'a false last line is not a failure' '' "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config 2>&1)"
+# ${x:?} aborts whatever sources it — it must not take the command down.
+print -r -- 'print -r -- ${dict_test_unset:?}' > $CFGDIR/dictator/config
+eq 'an aborting config is survived' 'survived' "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config 2>/dev/null; print -r -- survived)"
+(XDG_CONFIG_HOME=$CFGDIR; _dict_config 2>&1) | grep -q 'dict:' && ok 'an aborting config is reported' \
+  || no 'an aborting config is reported' 'dict: …' 'silence'
+# typeset -A in the config would be local to the function that sources it.
+print -r -- 'typeset -A DICTATOR_CUSTOMERS=( Src/gitlab.acme.io TYPESET )' > $CFGDIR/dictator/config
+eq 'a typeset map in the config still counts' TYPESET \
+   "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config; _dict_customer $HOME/Src/gitlab.acme.io/a $CROOTS)"
+print -r -- 'DICTATOR_CUSTOMERS=( ~/Src/gitlab.acme.io TILDE  Src/gitlab.b.io/ SLASH )' > $CFGDIR/dictator/config
+eq 'a ~ key matches'           TILDE "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config; _dict_customer $HOME/Src/gitlab.acme.io/a $CROOTS)"
+eq 'a trailing / key matches'  SLASH "$(XDG_CONFIG_HOME=$CFGDIR; _dict_config; _dict_customer $HOME/Src/gitlab.b.io/a $CROOTS)"
+# One warning per listing, not one per session.
+print -r -- 'print -r -- ${dict_test_unset:?}' > $CFGDIR/dictator/config
+eq 'a listing warns once' 1 \
+   "$( (XDG_CONFIG_HOME=$CFGDIR; _dict_tmux() { : }; _dict_cards >/dev/null) 2>&1 | grep -c 'dict:' | tr -d ' ')"
+DICTATOR_CUSTOMERS=()
+
 t 'worktree creation'
 REPO=$DICTATOR_STATE/repo
 mkdir -p $REPO
@@ -243,6 +289,95 @@ row_order() (
 )
 eq 'live first, newest activity first, dead and orphan last' \
    'waiting run-new run-old done ended unknown dead orphan ' "$(row_order)"
+
+# Kanban order: customer (case-insensitive), then phase with no phase last,
+# then the state order above. The customer comes from the repo path.
+kanban_order() (
+  export DICTATOR_STATE=$(mktemp -d "$DICTATOR_STATE/kanban.XXXXXX") || exit 1
+  export XDG_CONFIG_HOME=$DICTATOR_STATE/noconfig
+  mkdir -p $DICTATOR_STATE/state
+  DICTATOR_ROOTS=($HOME/Src)
+  DICTATOR_CUSTOMERS=()
+  _dict_tmux() { print -rl -- dict-{b-review,a-none,a-doing,a-new-wait,b-new} }
+  local id cust phase
+  for id cust phase in b-review Beta review  a-none alpha ''  a-new-dead alpha new \
+                       a-doing alpha doing  a-new-wait alpha new  b-new Beta new; do
+    _dict_add "$(jq -nc --arg id $id --arg d $DICTATOR_STATE --arg r $HOME/Src/gitlab.x.io/$cust/repo --arg p "$phase" \
+      '{id:$id,title:"t",repo:$r,dir:$d,tmux:("dict-"+$id),created:"2026-01-01T00:00:00Z",note:"",phase:$p}')"
+  done
+  print -r -- 'done 2026-05-01T00:00:00Z'    > $DICTATOR_STATE/state/b-review.status
+  print -r -- 'waiting 2026-05-01T00:00:00Z' > $DICTATOR_STATE/state/a-none.status
+  print -r -- 'running 2026-05-01T00:00:00Z' > $DICTATOR_STATE/state/a-doing.status
+  print -r -- 'waiting 2026-05-01T00:00:00Z' > $DICTATOR_STATE/state/a-new-wait.status
+  print -r -- 'ended 2026-05-01T00:00:00Z'   > $DICTATOR_STATE/state/b-new.status
+  case $1 in
+    ids)  _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
+    card) _dict_cards '' '' state | grep '^a-doing'$'\x1f' ;;
+    rows) _dict_rows plain '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
+    show) _dict_rows plain | cut -d $'\x1f' -f2 ;;
+  esac
+)
+eq 'kanban: customer, phase, then state' \
+   'a-new-wait a-new-dead a-doing a-none b-new b-review ' "$(kanban_order ids)"
+# Locale collation ignores the separator, so a customer whose name is a prefix
+# of another's (acme, acme-ops) would be split in two around it.
+prefix_order() (
+  export DICTATOR_STATE=$(mktemp -d "$DICTATOR_STATE/prefix.XXXXXX") || exit 1
+  export XDG_CONFIG_HOME=$DICTATOR_STATE/noconfig LC_ALL=en_US.UTF-8
+  mkdir -p $DICTATOR_STATE/state
+  DICTATOR_ROOTS=($HOME/Src)
+  DICTATOR_CUSTOMERS=()
+  _dict_tmux() { : }
+  local id cust phase
+  for id cust phase in a-rev acme review  o-new acme-ops new  a-new acme new  b-new acme1 new; do
+    _dict_add "$(jq -nc --arg id $id --arg d $DICTATOR_STATE --arg r $HOME/Src/gitlab.x.io/$cust/repo --arg p "$phase" \
+      '{id:$id,title:"t",repo:$r,dir:$d,tmux:("dict-"+$id),created:"2026-01-01T00:00:00Z",note:"",phase:$p}')"
+  done
+  _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' '
+)
+eq 'a customer stays together whatever the locale' 'a-new a-rev o-new b-new ' "$(prefix_order)"
+eq 'rows follow the same kanban order' \
+   'a-new-wait a-new-dead a-doing a-none b-new b-review ' "$(kanban_order rows)"
+eq 'a card carries id, state, phase, customer, title' \
+   $'a-doing\x1frunning\x1fdoing\x1falpha\x1ft' "$(kanban_order card | cut -d $'\x1f' -f1-5)"
+kanban_order show | grep -q 'running  doing ' && ok 'a row shows the phase next to the state' \
+  || no 'a row shows the phase next to the state' 'running  doing' "$(kanban_order show | grep running)"
+kanban_order show | grep 'waiting' | grep -q ' – ' && ok 'no phase shows a dash' \
+  || no 'no phase shows a dash' '–' "$(kanban_order show | grep waiting)"
+kanban_order show | grep -q ' alpha ' && ok 'a row shows the customer' \
+  || no 'a row shows the customer' alpha "$(kanban_order show | head -1)"
+
+t 'board'
+BOARD=$(DICT_BOARD_DUMP=1 dict-board 2>&1)
+eq 'board has the four phase columns' 'NEW PLANNING DOING REVIEW' \
+   "$(print -r -- $BOARD | head -1 | sed -E 's/ \([0-9]+\)//g' | tr -s ' ' | sed 's/^ //;s/ $//')"
+# The suite's sessions have no phase yet; the – column counts them all.
+eq 'board counts sessions without a phase' "$(_dict_cards | grep -c $'\x1f–\x1f' | tr -d ' ')" \
+   "$(print -r -- $BOARD | sed -n 's/.*no phase (\([0-9]*\)).*/\1/p')"
+dict-phase s-dead doing >/dev/null
+DICT_BOARD_DUMP=1 dict-board 2>&1 | grep -q 'DOING (1)' && ok 'board counts a phase' \
+  || no 'board counts a phase' 'DOING (1)' "$(DICT_BOARD_DUMP=1 dict-board 2>&1 | head -1)"
+DICT_BOARD_DUMP=1 dict-board 2>&1 | grep -q $'^doing\ts-dead\t' && ok 'board lists the card in its column' \
+  || no 'board lists the card in its column' 'doing s-dead' "$(DICT_BOARD_DUMP=1 dict-board 2>&1)"
+_dict_set s-dead phase ''
+
+t 'view'
+# DICTATOR_VIEW picks what a bare `dict sw` (prefix S) opens. An id or a query
+# always means the picker: the board's own enter is `dict sw <id>`.
+# The stubs write to a file: the picker's stdout is captured by dict-sw itself.
+VF=$DICTATOR_STATE/view.out
+viewed() ( : > $VF
+  dict-board() { print -r -- board >> $VF }; _dict_pick() { print -r -- picker >> $VF; return 1 }
+  "$@" >/dev/null 2>&1; print -r -- $(<$VF) )
+eq 'board view, bare sw opens the board'  board  "$(DICTATOR_VIEW=board viewed dict-sw)"
+eq 'board view, a query opens the picker' picker "$(DICTATOR_VIEW=board viewed dict-sw some-query)"
+eq 'picker view opens the picker'         picker "$(DICTATOR_VIEW=picker viewed dict-sw)"
+eq 'no view set opens the picker'         picker "$(unset DICTATOR_VIEW; viewed dict-sw)"
+# The config is where people will set it, and popups only read the config.
+mkdir -p $DICTATOR_STATE/xdgview/dictator
+print -r -- 'DICTATOR_VIEW=board' > $DICTATOR_STATE/xdgview/dictator/config
+eq 'the view is read from the config' board \
+   "$(XDG_CONFIG_HOME=$DICTATOR_STATE/xdgview; unset DICTATOR_VIEW; viewed dict-sw)"
 
 t 'where'
 # The row for one session, id stripped, in the layout `dict ls` uses.
@@ -324,6 +459,7 @@ eq 'adopt resumes the given session' "claude --resume $AU" \
    "$(DICT_REVIVE_DRY_RUN=1 dict-adopt ${(U)AU} 'Adopted Work' 2>/dev/null)"
 eq 'adopted in its original directory' "$ADIR" "$(_dict_get adopted-work | jq -r .dir)"
 eq 'adopted worktree is never ours'    false   "$(_dict_get adopted-work | jq -r .worktree)"
+eq 'adopted session starts new'        new     "$(_dict_get adopted-work | jq -r .phase)"
 fails 'adopting twice refused'      dict-adopt $AU 'again'
 fails 'non-uuid refused'            dict-adopt 'nope; rm -rf /' x
 fails 'unknown transcript refused'  dict-adopt 99999999-0000-0000-0000-000000000000 x
@@ -361,6 +497,39 @@ eq 'the whole argument list is the title' 'one two three' "$(_dict_get s-dead | 
 eq 'sibling untouched' 't' "$(_dict_get s-orphan | jq -r .title)"
 fails 'rename on unknown id fails' dict-rename s-nope 'x'
 dict-rename s-dead 'a better name' >/dev/null
+
+t 'phase'
+eq 'no phase reads as dash'       '–'        "$(_dict_phase_of s-dead)"
+eq 'set by name'                  'planning' "$(dict-phase s-dead planning)"
+eq 'stored in the registry'       'planning' "$(_dict_get s-dead | jq -r .phase)"
+eq 'next'                         'doing'    "$(dict-phase s-dead next)"
+dict-phase s-dead review >/dev/null
+eq 'next stops at review'         'review'   "$(dict-phase s-dead next)"
+dict-phase s-dead new >/dev/null
+eq 'prev stops at new'            'new'      "$(dict-phase s-dead prev)"
+eq 'no argument prints it'        'new'      "$(dict-phase s-dead)"
+fails 'unknown phase refused'     dict-phase s-dead done
+eq 'refusal left it alone'        'new'      "$(_dict_phase_of s-dead)"
+fails 'unknown id refused'        dict-phase nope-1 next
+fails 'empty id refused'          dict-phase '' next
+# prefix < and > run outside the session's environment and know only its tmux
+# name; an id that itself starts with dict- must still win over the stripping.
+eq 'the tmux name is accepted'    'review'   "$(dict-phase dict-s-dead review)"
+_dict_add '{"id":"dict-x","title":"t","dir":"/tmp","tmux":"dict-dict-x","note":""}'
+eq 'an id starting with dict- is itself' 'new' "$(dict-phase dict-x new)"
+eq 'and its tmux name strips once'       'planning' "$(dict-phase dict-dict-x planning)"
+_dict_remove dict-x
+dict-phase s-dead new >/dev/null
+fails 'unknown id has no phase'   _dict_phase_of nope-1
+# The registry is all a phase touches: a session with no tmux and no directory
+# can still be moved.
+eq 'orphan can be moved'          'new'      "$(dict-phase s-orphan next)"
+eq 'prev from no phase stays put' '–'        "$(dict-phase a-2 prev)"
+eq 'and writes nothing'           'null'     "$(_dict_get a-2 | jq -r .phase)"
+_dict_set s-orphan phase bogus
+eq 'unknown stored value is dash' '–'        "$(_dict_phase_of s-orphan)"
+eq 'next from an unknown value'   'new'      "$(dict-phase s-orphan next)"
+eq 'title survives a phase change' 'a better name' "$(_dict_get s-dead | jq -r .title)"
 
 t 'worktree safety'
 # A clean worktree whose commits are all on main is safe to delete.
@@ -499,9 +668,13 @@ grep -q "$DICT_ROOT/dictator.plugin.zsh" $GEN \
 command tmux -L $CONFSOCK -f $GEN new-session -d -s conftest 2>/dev/null
 KEYS=$(command tmux -L $CONFSOCK list-keys 2>/dev/null)
 
-for k in N S R K X '?' r Enter c; do
+for k in N S R K X '?' r Enter c B; do
   print -r -- $KEYS | grep -qE "T prefix +\Q$k\E " \
     && ok "prefix $k is bound" || no "prefix $k is bound" 'bound' 'missing'
+done
+for k in '<' '>'; do
+  print -r -- $KEYS | grep -E "T prefix +\Q$k\E " | grep -q 'dict phase' \
+    && ok "prefix $k moves the phase" || no "prefix $k moves the phase" 'dict phase' "$(print -r -- $KEYS | grep -E "T prefix +\Q$k\E ")"
 done
 # Without this a client whose session is destroyed is thrown out of tmux, and
 # the popup it was running dies with it.

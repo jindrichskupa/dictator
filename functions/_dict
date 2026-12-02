@@ -9,6 +9,8 @@ cmds=(
   'up:revive sessions a reboot killed'
   'cd:cd this shell into a session directory'
   'note:annotate a session'
+  'board:every session as a card in its phase column'
+  'phase:move a session through new, planning, doing, review'
   'rename:retitle a session'
   'kill:stop a session but keep it in the list'
   'rm:end sessions for good'

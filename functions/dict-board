@@ -1,0 +1,131 @@
+# dict board — every session as a card in its phase column. The same data as
+# the picker (_dict_cards), drawn with zsh's own curses module, so it needs
+# nothing the picker does not.
+# DICT_BOARD_DUMP=1 prints the columns as text instead, for tests.
+emulate -L zsh
+_dict_require jq || return 1
+
+local -a phases=($DICT_PHASES) cards f
+local S=$'\x1f'
+_board_load() { cards=(${(f)"$(_dict_cards)"}) }
+_board_load
+
+if [[ -n ${DICT_BOARD_DUMP:-} ]]; then
+  local p line hdr=''
+  for p in $phases; do
+    hdr+="${(U)p} (${#${(@M)cards:#*$S$p$S*}})  "
+  done
+  print -r -- $hdr
+  print -r -- "no phase (${#${(@M)cards:#*$S–$S*}})"
+  for line in $cards; do
+    f=("${(@ps:\x1f:)line}")
+    print -r -- "$f[3]	$f[1]	$f[2]	$f[5]	$f[4]"
+  done
+  return 0
+fi
+
+zmodload zsh/curses || { print -ru2 -- 'dict: this zsh has no curses module'; return 1 }
+
+local -A sym=( running '●' waiting '◆' done '✓' ended '·' dead '✗' orphan '!' unknown '?' )
+local -A colour=( running blue waiting yellow done green dead red orphan magenta )
+local cust='' unsorted='' key special pick='' moved=''
+integer col=1 row=1
+# Declared once, here: a bare `local x` on a name already set prints `x=value`
+# (typeset_silent is off under emulate zsh), which lands on the curses screen.
+local c line now cur head t1 t2
+local -a cols ids list names
+local -A members
+integer i k h w cw fit x n top y
+
+{
+  zcurses init
+  zcurses attr stdscr default/default 2>/dev/null
+  while true; do
+    cols=($phases)
+    [[ -n $unsorted ]] && cols=('–' $phases)
+    (( col > $#cols )) && col=$#cols
+    members=()
+    for c in $cols; do members[$c]=''; done
+    for line in $cards; do
+      f=("${(@ps:\x1f:)line}")
+      [[ -n $cust && $f[4] != $cust ]] && continue
+      (( ${+members[$f[3]]} )) && members[$f[3]]+="$line"$'\n'
+    done
+    ids=(${(f)members[$cols[col]]})
+    # A move lands the cursor on the card it moved, wherever that now is.
+    if [[ -n $moved ]]; then
+      for (( i = 1; i <= $#ids; i++ )); do [[ ${ids[i]%%$S*} == $moved ]] && row=i; done
+      moved=''
+    fi
+    (( row > $#ids )) && row=$#ids
+    (( row < 1 )) && row=1
+
+    h=$LINES w=$COLUMNS cw=$(( COLUMNS / $#cols )) fit=$(( (LINES - 3) / 3 ))
+    (( fit < 1 )) && fit=1
+    zcurses clear stdscr
+    zcurses move stdscr 0 1
+    zcurses attr stdscr +bold
+    zcurses string stdscr "dict board   customer: ${cust:-all}"
+    zcurses attr stdscr -bold
+    for (( n = 1; n <= $#cols; n++ )); do
+      c=$cols[n]; x=$(( (n - 1) * cw + 1 ))
+      list=(${(f)members[$c]})
+      zcurses move stdscr 1 $x
+      zcurses attr stdscr +bold
+      head="${(U)${c/–/no phase}} ($#list)"
+      zcurses string stdscr "${head[1,cw-2]}"
+      zcurses attr stdscr -bold
+      top=0
+      (( n == col && row > fit )) && top=$(( row - fit ))
+      for (( i = top + 1; i <= $#list && i <= top + fit; i++ )); do
+        f=("${(@ps:\x1f:)list[i]}")
+        y=$(( 2 + (i - top - 1) * 3 ))
+        (( n == col && i == row )) && zcurses attr stdscr +reverse
+        zcurses attr stdscr ${colour[$f[2]]:-default}/default 2>/dev/null
+        zcurses move stdscr $y $x
+        t1="${sym[$f[2]]:-?} $f[5]" t2="  $f[4] · $f[6] · $f[7]"
+        zcurses string stdscr "${(r:cw-2:)t1[1,cw-2]}"
+        zcurses attr stdscr default/default 2>/dev/null
+        zcurses move stdscr $(( y + 1 )) $x
+        zcurses attr stdscr +dim 2>/dev/null
+        zcurses string stdscr "${(r:cw-2:)t2[1,cw-2]}"
+        zcurses attr stdscr -dim -reverse 2>/dev/null
+      done
+      (( $#list > top + fit )) && { zcurses move stdscr $(( h - 2 )) $x; zcurses string stdscr "↓ $(( $#list - top - fit )) more" }
+    done
+    local foot='arrows select   < > phase   c customer   u no-phase column   r refresh   enter switch   q quit'
+    zcurses move stdscr $(( h - 1 )) 1
+    zcurses string stdscr "${foot[1,w-2]}"
+    zcurses refresh stdscr
+
+    key='' special=''
+    zcurses input stdscr key special
+    cur=${ids[row]%%$S*}
+    case "$special$key" in
+      q|$'\e') break ;;
+      RIGHT) (( col < $#cols )) && (( col++ )); row=1 ;;
+      LEFT)  (( col > 1 )) && (( col-- )); row=1 ;;
+      DOWN)  (( row++ )) ;;
+      UP)    (( row-- )) ;;
+      u) if [[ -n $unsorted ]]; then unsorted=''; (( col > 1 )) && (( col-- ))
+         else unsorted=yes; (( col++ )); fi ;;
+      c) names=()
+         for line in $cards; do f=("${(@ps:\x1f:)line}"); names+=($f[4]); done
+         names=('' ${(uio)names})
+         k=${names[(Ie)$cust]}
+         cust=$names[$(( k % $#names + 1 ))]; row=1 ;;
+      r) _board_load ;;
+      '<'|'>')
+         [[ -n $cur ]] || continue
+         now=$(dict-phase $cur ${${key:#<}:+next}${${key:#>}:+prev} 2>/dev/null) || continue
+         _board_load
+         [[ $now == – ]] || { [[ -z $unsorted ]] && col=${phases[(Ie)$now]} || col=$(( ${phases[(Ie)$now]} + 1 )) }
+         moved=$cur ;;
+      $'\n'|$'\r') pick=$cur; break ;;
+    esac
+  done
+} always {
+  zcurses end
+}
+[[ -n $pick ]] && dict-sw $pick
+return 0
