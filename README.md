@@ -196,12 +196,12 @@ only you move it: `new → planning → doing → review`. A session starts in
 or `next` / `prev` — returns the work to the phase it was blocked in. It is the
 board's last column.
 
-`dict ls` and the pickers list what wants you first: waiting, running, done,
-ended, then dead and orphan. Within a state, the most recently active is on top.
+`dict ls`, the pickers and the board's columns list the newest session first.
+The order does not change when a session changes state.
 
 In the switch picker (`prefix S`), `←` / `→` move the session under the cursor
 to the previous / next phase, `ctrl-b` blocks or unblocks it, and `ctrl-g` toggles to **kanban order**:
-customer, then phase, then the order above.
+customer, then phase, then newest first.
 
 ## How it works
 

@@ -270,27 +270,25 @@ eq 'action verb combines with multi' 4 \
 
 t 'row order'
 # Own state and a stubbed tmux, so the sessions the suite already holds stay
-# out of it. Registered worst first: registry order must not leak through.
+# out of it. Newest created on top, whatever the state or the last activity:
+# a list that reshuffles on every hook is one you cannot find things in.
 row_order() (
   export DICTATOR_STATE=$(mktemp -d "$DICTATOR_STATE/order.XXXXXX") || exit 1
   mkdir -p $DICTATOR_STATE/state
-  _dict_tmux() { print -rl -- dict-{unknown,ended,done,run-old,run-new,waiting} }
-  local id dir
-  for id in orphan dead unknown ended done run-old run-new waiting; do
+  _dict_tmux() { print -rl -- dict-{waiting,running,done} }
+  local id dir c
+  for id c in running 02 dead 05 waiting 01 orphan 03 done 04; do
     dir=$DICTATOR_STATE; [[ $id == orphan ]] && dir=$DICTATOR_STATE/gone
-    _dict_add "{\"id\":\"$id\",\"title\":\"t\",\"dir\":\"$dir\",\"tmux\":\"dict-$id\",\"created\":\"2026-01-01T00:00:00Z\",\"note\":\"\"}"
+    _dict_add "{\"id\":\"$id\",\"title\":\"t\",\"dir\":\"$dir\",\"tmux\":\"dict-$id\",\"created\":\"2026-01-${c}T00:00:00Z\",\"note\":\"\"}"
   done
-  # Status timestamps disagree with the state order on purpose, and run-new
-  # was created at the same moment as run-old: only its activity is newer.
-  print -r -- 'ended 2026-05-05T00:00:00Z'   > $DICTATOR_STATE/state/ended.status
-  print -r -- 'done 2026-05-04T00:00:00Z'    > $DICTATOR_STATE/state/done.status
-  print -r -- 'running 2026-03-02T00:00:00Z' > $DICTATOR_STATE/state/run-new.status
-  print -r -- 'running 2026-03-01T00:00:00Z' > $DICTATOR_STATE/state/run-old.status
-  print -r -- 'waiting 2026-02-01T00:00:00Z' > $DICTATOR_STATE/state/waiting.status
+  # The oldest session was the most recently active: it must not move up.
+  print -r -- 'waiting 2026-09-01T00:00:00Z' > $DICTATOR_STATE/state/waiting.status
+  print -r -- 'running 2026-02-01T00:00:00Z' > $DICTATOR_STATE/state/running.status
+  print -r -- 'done 2026-02-01T00:00:00Z'    > $DICTATOR_STATE/state/done.status
   _dict_rows plain | cut -d $'\x1f' -f1 | tr '\n' ' '
 )
-eq 'live first, newest activity first, dead and orphan last' \
-   'waiting run-new run-old done ended unknown dead orphan ' "$(row_order)"
+eq 'newest created first, state and activity ignored' \
+   'dead done orphan running waiting ' "$(row_order)"
 
 # Kanban order: customer (case-insensitive), then phase with no phase last,
 # then the state order above. The customer comes from the repo path.
@@ -316,12 +314,12 @@ kanban_order() (
     ids)  _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
     ids-blocked) _dict_set a-doing phase blocked; _dict_set a-doing id a-blocked
           _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
-    card) _dict_cards '' '' state | grep '^a-doing'$'\x1f' ;;
+    card) _dict_cards '' '' newest | grep '^a-doing'$'\x1f' ;;
     rows) _dict_rows plain '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
     show) _dict_rows plain | cut -d $'\x1f' -f2 ;;
   esac
 )
-eq 'kanban: customer, phase, then state' \
+eq 'kanban: customer, phase, then newest' \
    'a-new-wait a-new-dead a-doing a-none b-new b-review ' "$(kanban_order ids)"
 eq 'kanban: blocked after review, before no phase' 'a-new-wait a-new-dead a-blocked a-none b-new b-review ' \
    "$(kanban_order ids-blocked)"
@@ -384,6 +382,17 @@ mkdir -p $DICTATOR_STATE/xdgview/dictator
 print -r -- 'DICTATOR_VIEW=board' > $DICTATOR_STATE/xdgview/dictator/config
 eq 'the view is read from the config' board \
    "$(XDG_CONFIG_HOME=$DICTATOR_STATE/xdgview; unset DICTATOR_VIEW; viewed dict-sw)"
+
+t 'picker tracking'
+# Global --track pins the cursor to a row while typing: the best match is not
+# focused and the list jumps. Only a phase key should follow its row.
+PF=$DICTATOR_STATE/fzf.args
+fzfargs=$( _dict_fzf() { print -rl -- "$@" > $PF; cat >/dev/null }
+  _dict_pick --kanban-keys >/dev/null 2>&1; print -r -- "$(<$PF)" )
+print -r -- $fzfargs | grep -qx -- --track && no 'no global --track' 'absent' 'present' \
+  || ok 'no global --track'
+print -r -- $fzfargs | grep -q '^right:track-current+' && ok 'phase key tracks its row once' \
+  || no 'phase key tracks its row once' 'right:track-current+…' "$(print -r -- $fzfargs | grep '^right:')"
 
 t 'where'
 # The row for one session, id stripped, in the layout `dict ls` uses.

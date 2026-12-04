@@ -369,11 +369,11 @@ _dict_trunc() {   # $1 = text, $2 = width
 # `read` collapses empty tab fields, and the title is free text):
 #   id state phase customer title label age note
 # $1 = optional state filter, $2 = non-empty drops dead and orphan,
-# $3 = order: 'state' (default) — what wants you first: waiting on top, dead
-#      and orphan last, most recent activity first within a state; or
-#      'kanban' — customer, then phase (no phase last), then the state order.
+# $3 = order: 'newest' (default) — newest created on top, and nothing moves
+#      when a hook fires; or 'kanban' — customer, then phase (no phase last),
+#      then newest.
 _dict_cards() {
-  local only=${1:-} alive=${2:-} order=${3:-state}
+  local only=${1:-} alive=${2:-} order=${3:-newest}
   local S=$'\x1f'
   local -a raw
   raw=(${(f)"$(_dict_all 2>/dev/null | jq -r '[.id, (.title // ""), (.repo // .dir // ""), (.dir // ""),
@@ -389,7 +389,6 @@ _dict_cards() {
   _dict_config
   roots=(${(f)"$(_dict_roots_now)"})
 
-  local -A rank=( waiting 7 running 6 done 5 ended 4 unknown 3 dead 2 orphan 1 )
   local sdir=$(_dict_state_dir)/state
   local line id title repo dir tname wt created note phase state sline label
   local -a f keep
@@ -412,15 +411,15 @@ _dict_cards() {
     _dict_customer "$repo" $roots >/dev/null
     label=$(_dict_repo_label "$repo" $roots)
     [[ $wt == true ]] && label="$label ⑂"
-    # ISO timestamps sort as text. No status file yet: fall back to created.
-    keep+=("${rank[$state]:-3}${${sline#* }:-$created}"$'\t'"$id$S$state$S$phase$S$REPLY$S$title$S$label$S$(_dict_age "$created")$S$note")
+    # ISO timestamps sort as text.
+    keep+=("$created"$'\t'"$id$S$state$S$phase$S$REPLY$S$title$S$label$S$(_dict_age "$created")$S$note")
   done
   (( $#keep )) || return 1
   keep=(${(O)keep})
   keep=(${keep#*$'\t'})
 
   if [[ $order == kanban ]]; then
-    # Stable on top of the state order: its position is the last key.
+    # Stable on top of the newest order: its position is the last key.
     local -a k
     integer n=0
     for line in $keep; do
@@ -487,7 +486,7 @@ _dict_pick() {
   local query='' only='' multi='' alive='' action=switch kanban=''
   while (( $# )); do
     case $1 in
-      # ←/→ move the phase, ctrl-g toggles state / kanban order. Only for the
+      # ←/→ move the phase, ctrl-g toggles newest / kanban order. Only for the
       # switch picker: a kill or rm dialog has no business moving work.
       --kanban-keys) kanban=yes; shift ;;
       --multi)  multi=--multi; shift ;;
@@ -502,8 +501,8 @@ _dict_pick() {
 
   # The order outlives each reload, which runs in a fresh shell: a file per
   # picker, gone when it closes.
-  local ofile=$(_dict_state_dir)/pick-order.$$ order=state
-  [[ -n $kanban && -z ${DICT_PICK_LINES_ONLY:-} ]] && { print -r -- state > $ofile; trap "rm -f ${(q)ofile}" EXIT }
+  local ofile=$(_dict_state_dir)/pick-order.$$ order=newest
+  [[ -n $kanban && -z ${DICT_PICK_LINES_ONLY:-} ]] && { print -r -- newest > $ofile; trap "rm -f ${(q)ofile}" EXIT }
 
   local -a rows
   rows=(${(f)"$(_dict_rows color "$only" "$alive" $order)"}) || true
@@ -538,13 +537,14 @@ _dict_pick() {
   if [[ -n $kanban ]]; then
     local src="source ${(q)DICTATOR_HOME}/dictator.plugin.zsh"
     local reload="reload(zsh -fc \"$src; _dict_pick_reload ${(q)ofile}\")"
-    keys=(--bind "right:execute-silent(zsh -fc \"$src; dict-phase {1} next\")+$reload"
-          --bind "left:execute-silent(zsh -fc \"$src; dict-phase {1} prev\")+$reload"
-          --bind "ctrl-b:execute-silent(zsh -fc \"$src; dict-phase {1} blocked\")+$reload"
+    keys=(--bind "right:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} next\")+$reload"
+          --bind "left:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} prev\")+$reload"
+          --bind "ctrl-b:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} blocked\")+$reload"
           --bind "ctrl-g:execute-silent(zsh -fc \"$src; _dict_pick_toggle ${(q)ofile}\")+$reload")
-    # The cursor follows the session, not the line number, across a reload.
-    # An fzf that predates --id-nth would refuse to start at all if given it.
-    fzf --help 2>/dev/null | grep -q -- --id-nth && keys+=(--track --id-nth=1)
+    # A phase key keeps the cursor on its session across the reload, once
+    # (track-current). Global --track would also pin it while typing, so the
+    # best match would not get focus. An fzf without --id-nth refuses to start.
+    fzf --help 2>/dev/null | grep -q -- --id-nth && keys+=(--id-nth=1)
     header="type to filter      ←/→  phase      ctrl-b  blocked      ctrl-g  kanban order      enter  $action      esc  cancel"
   fi
 
@@ -557,7 +557,7 @@ _dict_pick() {
 }
 
 _dict_pick_reload() { _dict_rows color '' '' "$(<$1)" }   # $1 = order file
-_dict_pick_toggle() { [[ $(<$1) == kanban ]] && print -r -- state > $1 || print -r -- kanban > $1 }
+_dict_pick_toggle() { [[ $(<$1) == kanban ]] && print -r -- newest > $1 || print -r -- kanban > $1 }
 
 # The projects directory name is derived from the path *and* a hash, so it is
 # cheaper to search for the transcript than to recompute the slug.
