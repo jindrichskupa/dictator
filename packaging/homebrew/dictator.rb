@@ -19,7 +19,8 @@ class Dictator < Formula
   def install
     # The plugin locates itself from its own path, so a plain copy is enough.
     prefix.install "dictator.plugin.zsh", "lib", "functions", "hooks", "tmux"
-    zsh_completion.install "functions/_dict"
+    # The line above moved functions/ away; link the completion from there.
+    zsh_completion.install_symlink prefix/"functions/_dict"
     doc.install "README.md"
   end
 
