@@ -9,6 +9,8 @@
 export DICTATOR_HOME=${0:A:h}
 
 source $DICTATOR_HOME/lib/core.zsh
+# One file per agent. Standard options for the (N): this runs in the user's shell.
+() { emulate -L zsh; local f; for f in $DICTATOR_HOME/agents/*.zsh(N); do source $f; done }
 
 # Filtered first: `dict reload` sources this file again.
 fpath=($DICTATOR_HOME/functions ${fpath:#$DICTATOR_HOME/functions})

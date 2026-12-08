@@ -109,6 +109,32 @@ eq 'no id wrote nothing' "$BEFORE" "$(ls $DICTATOR_STATE/state/ | wc -l | tr -d 
 # A hook that fails would block Claude Code, so it must exit 0 even when misused.
 DICTATOR_ID=h-1 $HOOK; eq 'missing argument still exits 0' 0 $?
 
+t 'agy hook'
+# agy wants JSON on stdout from every hook, whatever happens.
+AGY=$DICT_ROOT/hooks/dict-agy.sh
+eq 'start prints {}'       '{}' "$(print -r -- '{"conversationId":"C9"}' | DICTATOR_ID=h-agy $AGY start)"
+eq 'start writes running'  'running' "$(_dict_status_get h-agy)"
+eq 'start keeps the conversation id' 'C9' "$(<$DICTATOR_STATE/state/h-agy.session)"
+eq 'done prints {}'        '{}' "$(print -r -- '{}' | DICTATOR_ID=h-agy $AGY done)"
+eq 'done writes done'      'done' "$(_dict_status_get h-agy)"
+eq 'garbage stdin still {}' '{}' "$(print -r -- 'not json' | DICTATOR_ID=h-agy $AGY start)"
+eq 'garbage keeps the id'  'C9' "$(<$DICTATOR_STATE/state/h-agy.session)"
+eq 'empty stdin still {}'  '{}' "$(DICTATOR_ID=h-agy $AGY running </dev/null)"
+BEFORE=$(ls $DICTATOR_STATE/state/ | wc -l | tr -d ' ')
+eq 'not ours: still {}'    '{}' "$(print -r -- '{"conversationId":"X"}' | $AGY start)"
+eq 'not ours: nothing written' "$BEFORE" "$(ls $DICTATOR_STATE/state/ | wc -l | tr -d ' ')"
+print -r -- '{}' | DICTATOR_ID=h-agy $AGY >/dev/null; eq 'missing argument exits 0' 0 $?
+# SessionStart does not always fire; Stop carries the id too, and catches a switched conversation.
+print -r -- '{"conversationId":"C10"}' | DICTATOR_ID=h-agy $AGY done >/dev/null
+eq 'done keeps the conversation id' 'C10' "$(<$DICTATOR_STATE/state/h-agy.session)"
+# Only start and done read stdin: an agy that keeps it open must not stall every prompt.
+SECONDS=0; DICTATOR_ID=h-agy $AGY running >/dev/null < <(sleep 3)
+(( SECONDS < 2 )) && ok 'running does not wait for stdin' || no 'running does not wait for stdin' '<2s' "${SECONDS}s"
+# The id ends up in a shell command line: anything but an id is dropped.
+print -r -- '{"conversationId":"x'"'"'; touch pwn; #"}' | DICTATOR_ID=h-bad $AGY start >/dev/null
+[[ -f $DICTATOR_STATE/state/h-bad.session ]] && no 'a hostile id is not kept' 'absent' "$(<$DICTATOR_STATE/state/h-bad.session)" \
+  || ok 'a hostile id is not kept'
+
 t 'derived state'
 GONE=$DICTATOR_STATE/gone
 mkdir -p $GONE
@@ -463,6 +489,76 @@ eq 'DICTATOR_ID is in the session environment' 'DICTATOR_ID=r-1' \
 eq 'reviving a live session is a no-op' 'dict: r-1 is already running' "$(_dict_revive r-1)"
 _dict_tmux kill-session -t '=dict-r-1' 2>/dev/null
 
+t 'agents'
+TU=11111111-2222-3333-4444-555555555555   # has a transcript, see above
+eq 'claude new takes the id'       "claude --session-id $TU" "$(_dict_agent claude cmd new $TU)"
+eq 'claude new without an id'      'claude'                  "$(_dict_agent claude cmd new '')"
+eq 'claude resumes a transcript'   "claude --resume $TU"     "$(_dict_agent claude cmd resume $TU)"
+fails 'claude cannot resume without a transcript' _dict_agent claude cmd resume 99999999-0000-0000-0000-000000000000
+eq 'agy new'                       'agy'                     "$(_dict_agent agy cmd new '')"
+eq 'agy resumes a conversation'    'agy --conversation C1'   "$(_dict_agent agy cmd resume C1)"
+fails 'agy cannot resume without an id' _dict_agent agy cmd resume ''
+eq 'agy stores no id up front'     ''                        "$(_dict_agent agy session)"
+_dict_agent claude session | grep -qE '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$' \
+  && ok 'claude stores a lowercase uuid' || no 'claude stores a lowercase uuid' uuid "$(_dict_agent claude session)"
+eq 'unknown agent is claude'       "claude --session-id $TU" "$(_dict_agent nope cmd new $TU)"
+eq 'no agent is claude'            "claude --session-id $TU" "$(_dict_agent '' cmd new $TU)"
+eq 'DICTATOR_PROGRAM replaces the binary' '/x/probe --conversation C1' \
+   "$(DICTATOR_PROGRAM=/x/probe _dict_agent agy cmd resume C1)"
+# Installed = an agent file plus its binary on PATH. claude first, then by name.
+AB=$DICTATOR_STATE/agentbin; mkdir -p $AB/both $AB/agy
+for b in claude agy; do print '#!/bin/sh' > $AB/both/$b; chmod +x $AB/both/$b; done
+cp $AB/both/agy $AB/agy/agy
+eq 'installed agents, claude first' 'claude agy' "$(PATH=$AB/both:/usr/bin:/bin _dict_agents | tr '\n' ' ' | sed 's/ $//')"
+eq 'an agent without its binary is left out' 'claude' "$(PATH=/usr/bin:/bin _dict_agents)"
+# claude is the default and may be an alias that only the launch shell
+# (zsh -ic) resolves, so it is listed even when PATH has no claude.
+eq 'claude listed without its binary on PATH' 'claude agy' "$(PATH=$AB/agy:/usr/bin:/bin _dict_agents | tr '\n' ' ' | sed 's/ $//')"
+
+t 'new by agent'
+FZ=$DICTATOR_STATE/fzf.called
+eq 'one agent installed: no dialog' 'claude' \
+   "$(rm -f $FZ; _dict_fzf() { : > $FZ; head -1 }; PATH=/usr/bin:/bin _dict_pick_agent)"
+[[ -f $FZ ]] && no 'one agent installed: fzf not run' 'not run' 'run' || ok 'one agent installed: fzf not run'
+eq 'several agents: claude is first, enter takes it' 'claude' \
+   "$(_dict_fzf() { head -1 }; PATH=$AB/both:/usr/bin:/bin _dict_pick_agent)"
+# The whole dialog with its prompts stubbed: what lands in the registry and
+# what tmux is asked to run.
+TA=$DICTATOR_STATE/tmux.args
+newas() ( unset TMUX; local choice=$1
+  _dict_repos() { : }; _dict_fzf() { cat >/dev/null; print -r -- $GONE }
+  _dict_pick_agent() { print -r -- $choice }
+  _dict_ask() { [[ $1 == title ]] && print -r -- "$choice work" || print -r -- $3 }
+  _dict_confirm() { return 1 }
+  _dict_tmux() { print -r -- "$*" >> $TA }
+  : > $TA; dict-new >/dev/null 2>&1 )
+newas agy; eq 'new agy: agent stored' 'agy' "$(_dict_get agy-work | jq -r .agent)"
+eq 'new agy: no id up front' '' "$(_dict_get agy-work | jq -r .session)"
+grep -q 'new-session.* agy' $TA && ! grep -q -- '--session-id' $TA && ok 'new agy: launches agy' \
+  || no 'new agy: launches agy' 'agy, no --session-id' "$(<$TA)"
+newas claude; NU=$(_dict_get claude-work | jq -r .session)
+eq 'new claude: agent stored' 'claude' "$(_dict_get claude-work | jq -r .agent)"
+grep -q -- "claude --session-id $NU" $TA && [[ -n $NU ]] && ok 'new claude: launched with the stored id' \
+  || no 'new claude: launched with the stored id' "claude --session-id $NU" "$(<$TA)"
+eq 'new records drop claude_session' 'null' "$(_dict_get claude-work | jq -r .claude_session)"
+
+t 'revive by agent'
+_dict_add "{\"id\":\"ag-1\",\"title\":\"t\",\"repo\":\"$GONE\",\"dir\":\"$GONE\",\"tmux\":\"dict-ag-1\",\"agent\":\"agy\",\"session\":\"\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+eq 'agy without a conversation id starts fresh' 'agy' "$(DICT_REVIVE_DRY_RUN=1 _dict_revive ag-1 2>/dev/null)"
+print -r -- C1 > $DICTATOR_STATE/state/ag-1.session
+eq 'agy resumes the id its hook wrote' 'agy --conversation C1' "$(DICT_REVIVE_DRY_RUN=1 _dict_revive ag-1 2>/dev/null)"
+_dict_add "{\"id\":\"ag-2\",\"title\":\"t\",\"repo\":\"$GONE\",\"dir\":\"$GONE\",\"tmux\":\"dict-ag-2\",\"agent\":\"claude\",\"session\":\"$TU\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+eq 'claude resumes from the session field' "claude --resume $TU" "$(DICT_REVIVE_DRY_RUN=1 _dict_revive ag-2 2>/dev/null)"
+
+eq 'an agy row says so after the repository' 1 "$(_dict_rows plain | grep '^ag-1'$'\x1f' | grep -c ' · agy ')"
+eq 'a claude row has no agent tag' 0 "$(_dict_rows plain | grep '^ag-2'$'\x1f' | grep -c ' · claude')"
+
+_dict_add "{\"id\":\"ag-3\",\"title\":\"t\",\"repo\":\"$GONE\",\"dir\":\"$GONE\",\"tmux\":\"dict-ag-3\",\"agent\":\"\",\"session\":\"$TU\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+eq 'an empty agent is claude' "claude --resume $TU" "$(DICT_REVIVE_DRY_RUN=1 _dict_revive ag-3 2>/dev/null)"
+eq 'an empty agent gets no tag' 0 "$(_dict_rows plain | grep '^ag-3'$'\x1f' | grep -c ' · ')"
+eq 'an empty session with an empty agent starts claude' 'claude' \
+   "$(_dict_set ag-3 session ''; DICT_REVIVE_DRY_RUN=1 _dict_revive ag-3 2>/dev/null)"
+
 t 'adopt'
 ADIR=$DICTATOR_STATE/elsewhere
 mkdir -p $ADIR
@@ -473,6 +569,8 @@ print -r -- "{\"cwd\":\"$ADIR\"}" >> $CLAUDE_CONFIG_DIR/projects/-some-slug-abc1
 eq 'adopt resumes the given session' "claude --resume $AU" \
    "$(DICT_REVIVE_DRY_RUN=1 dict-adopt ${(U)AU} 'Adopted Work' 2>/dev/null)"
 eq 'adopted in its original directory' "$ADIR" "$(_dict_get adopted-work | jq -r .dir)"
+eq 'adopt stores the agent and session' "claude $AU" "$(_dict_get adopted-work | jq -r '"\(.agent) \(.session)"')"
+eq 'an adopted conversation is no longer offered' 0 "$(_dict_recent 100 | grep -c "^$AU")"
 eq 'adopted worktree is never ours'    false   "$(_dict_get adopted-work | jq -r .worktree)"
 eq 'adopted session starts new'        new     "$(_dict_get adopted-work | jq -r .phase)"
 fails 'adopting twice refused'      dict-adopt $AU 'again'
@@ -604,6 +702,11 @@ _dict_status_set d-1 done
 _dict_forget d-1 >/dev/null
 fails 'entry gone from registry' _dict_get d-1
 [[ -f $(_dict_status_file d-1) ]] && no 'status file removed' 'absent' 'present' || ok 'status file removed'
+# An id comes back with the same title; it must not inherit an old conversation.
+print -r -- OLD > $DICTATOR_STATE/state/d-2.session
+_dict_add "{\"id\":\"d-2\",\"title\":\"t\",\"repo\":\"$GONE\",\"dir\":\"$GONE\",\"tmux\":\"dict-d-2\",\"agent\":\"agy\",\"session\":\"\",\"worktree\":false,\"branch\":\"-\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+_dict_forget d-2 >/dev/null
+[[ -f $DICTATOR_STATE/state/d-2.session ]] && no 'session file removed' 'absent' 'present' || ok 'session file removed'
 fails 'rm on unknown id fails' dict-rm d-nope
 
 # Ordering, not cosmetics: `dict rm` runs in a popup owned by a client that may

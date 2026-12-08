@@ -377,7 +377,8 @@ _dict_cards() {
   local S=$'\x1f'
   local -a raw
   raw=(${(f)"$(_dict_all 2>/dev/null | jq -r '[.id, (.title // ""), (.repo // .dir // ""), (.dir // ""),
-      (.tmux // ""), (.worktree | tostring), (.created // ""), (.note // ""), (.phase // "")]
+      (.tmux // ""), (.worktree | tostring), (.created // ""), (.note // ""), (.phase // ""),
+      (.agent // "claude")]
       | map(tostring | gsub("[\t\n\u001f]"; " ")) | join("\u001f")')"})
   (( $#raw )) || return 1
 
@@ -390,11 +391,11 @@ _dict_cards() {
   roots=(${(f)"$(_dict_roots_now)"})
 
   local sdir=$(_dict_state_dir)/state
-  local line id title repo dir tname wt created note phase state sline label
+  local line id title repo dir tname wt created note phase state sline label agent
   local -a f keep
   for line in $raw; do
     f=("${(@ps:\x1f:)line}")
-    id=$f[1] title=$f[2] repo=$f[3] dir=$f[4] tname=$f[5] wt=$f[6] created=$f[7] note=$f[8] phase=$f[9]
+    id=$f[1] title=$f[2] repo=$f[3] dir=$f[4] tname=$f[5] wt=$f[6] created=$f[7] note=$f[8] phase=$f[9] agent=$f[10]
     sline=''
     [[ -f $sdir/$id.status ]] && sline="$(<$sdir/$id.status)"
     if [[ ! -d $dir ]]; then
@@ -411,6 +412,8 @@ _dict_cards() {
     _dict_customer "$repo" $roots >/dev/null
     label=$(_dict_repo_label "$repo" $roots)
     [[ $wt == true ]] && label="$label ⑂"
+    # claude is the default and stays unmarked; any other agent is named.
+    [[ $agent == (claude|) ]] || label="$label · $agent"
     # ISO timestamps sort as text.
     keep+=("$created"$'\t'"$id$S$state$S$phase$S$REPLY$S$title$S$label$S$(_dict_age "$created")$S$note")
   done
@@ -591,7 +594,7 @@ _dict_recent() {
   zmodload -F zsh/datetime b:strftime 2>/dev/null
   local -x TZ=UTC                  # _dict_age reads the timestamp as UTC
   local -a held files
-  held=(${(f)"$(_dict_all 2>/dev/null | jq -r '.claude_session // empty')"})
+  held=(${(f)"$(_dict_all 2>/dev/null | jq -r '.session // .claude_session // empty')"})
   # Top level only: subagent transcripts live a directory deeper.
   files=(${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/*.jsonl(N.om))
   local f uuid info cwd prompt
@@ -614,7 +617,7 @@ _dict_recent() {
 }
 
 _dict_revive() {
-  local id=$1 entry dir tname uuid cmd
+  local id=$1 entry dir tname uuid cmd agent
   entry=$(_dict_get $id) || { print -ru2 -- "dict: unknown session: $id"; return 1 }
   dir=$(print -r -- $entry | jq -r '.dir')
   [[ -d $dir ]] || { print -ru2 -- "dict: $id: directory is gone ($dir), skipped"; return 1 }
@@ -625,13 +628,12 @@ _dict_revive() {
     return 0
   fi
 
-  uuid=$(print -r -- $entry | jq -r '.claude_session // ""')
-  if [[ -n $uuid && $uuid != null ]] && _dict_transcript_exists $uuid; then
-    cmd="$(_dict_program) --resume $uuid"
-  else
-    print -ru2 -- "dict: $id: no transcript for '$uuid', starting a fresh conversation"
-    cmd="$(_dict_program)"
-  fi
+  agent=$(print -r -- $entry | jq -r '.agent // ""')
+  uuid=$(_dict_session_of $id)
+  cmd=$(_dict_agent "$agent" cmd resume "$uuid") || {
+    print -ru2 -- "dict: $id: no conversation '$uuid' to resume, starting a fresh one"
+    cmd=$(_dict_agent "$agent" cmd new '')
+  }
 
   if [[ -n ${DICT_REVIVE_DRY_RUN:-} ]]; then
     print -r -- "$cmd"
@@ -644,8 +646,51 @@ _dict_revive() {
   print -r -- "dict: revived $id"
 }
 
-# The program a session runs. Overridable so tests can launch something cheap.
-_dict_program() { print -r -- "${DICTATOR_PROGRAM:-claude}" }
+# Agents live in agents/<name>.zsh, each defining _dict_agent_<name>_bin,
+# _session and _cmd. Everything else reaches them through _dict_agent, so an
+# unknown or missing agent (an old record, a removed file) is claude.
+_dict_agent() {   # agent, bin|session|cmd, args…
+  local a=${1:-claude}; shift
+  (( ${+functions[_dict_agent_${a}_$1]} )) || a=claude
+  _dict_agent_${a}_$1 "${@:2}"
+}
+# The binary a session runs. DICTATOR_PROGRAM overrides it so tests can launch
+# something cheap.
+_dict_agent_exe() { print -r -- "${DICTATOR_PROGRAM:-$(_dict_agent_${1}_bin)}" }
+
+# Installed agents, claude first, then by name: a loaded file and its binary
+# on PATH. claude is always listed: it is the default, and it may be an alias
+# that only the launch shell (zsh -ic) resolves, so PATH cannot judge it.
+_dict_agents() {
+  local f a
+  local -a all
+  for f in $DICTATOR_HOME/agents/*.zsh(N); do all+=(${f:t:r}); done
+  print -r -- claude
+  for a in ${(o)all:#claude}; do
+    (( ${+functions[_dict_agent_${a}_bin]} )) && (( ${+commands[$(_dict_agent_${a}_bin)]} )) && print -r -- $a
+  done
+  return 0
+}
+
+# Which agent a new session runs. One installed: no question. claude is on
+# top, so enter alone keeps today's behaviour.
+_dict_pick_agent() {
+  local -a all
+  all=(${(f)"$(_dict_agents)"})
+  (( $#all )) || { print -ru2 -- 'dict: no agent installed (claude, agy)'; return 1 }
+  (( $#all == 1 )) && { print -r -- $all; return 0 }
+  print -rl -- $all | _dict_fzf 'agent' 'enter  select      esc  cancel' \
+    --height=8 --no-info --preview-window=hidden
+}
+
+# The agent's conversation id: the registry, then the pre-agents field, then
+# what an agent's hook wrote (agy learns its id only once it has started).
+_dict_session_of() {   # $1 = id
+  local s
+  s=$(_dict_get $1 | jq -r '.session // .claude_session // ""')
+  [[ -z $s && -f $(_dict_state_dir)/state/$1.session ]] && s=$(<$(_dict_state_dir)/state/$1.session)
+  print -r -- $s
+}
 
 # Build the command tmux runs as the session's first process.
 #
@@ -720,7 +765,7 @@ _dict_forget() {   # $1 = id
   fi
 
   _dict_remove $id
-  rm -f "$(_dict_status_file $id)"
+  rm -f "$(_dict_status_file $id)" "$(_dict_state_dir)/state/$id.session"
   _dict_tmux kill-session -t "=$tname" 2>/dev/null
   print -r -- "dict: forgot $id"
 }

@@ -1,4 +1,4 @@
-# dict new — pick a repository, name the work, start a session running Claude.
+# dict new — pick a repository and an agent, name the work, start a session.
 # Every prompt is an fzf dialog in the shared style, so the whole flow looks
 # like one tool instead of a shell script asking questions.
 emulate -L zsh
@@ -25,6 +25,10 @@ if [[ ! -d $repo ]]; then
   _dict_confirm 'create' "$repo does not exist — create it?" no || return 1
   mkdir -p $repo || return 1
 fi
+
+local agent
+agent=$(_dict_pick_agent) || return 1
+[[ -n $agent ]] || return 1
 
 local title id
 title=$(_dict_ask 'title' 'what is this work?  enter to accept      esc  cancel')
@@ -58,7 +62,9 @@ if _dict_confirm 'worktree' "create a git worktree for '$id'?" no; then
 fi
 
 local uuid tname
-uuid=$(uuidgen | tr 'A-Z' 'a-z')
+uuid=$(_dict_agent "$agent" session)
+# A reused id must not resume the conversation of the session it once named.
+rm -f "$(_dict_state_dir)/state/$id.session"
 tname=dict-$id
 
 # -e sets the variable for the shell tmux is about to start; `set-environment`
@@ -66,16 +72,16 @@ tname=dict-$id
 # The program is the session's first process, not something typed into a shell
 # afterwards — see _dict_launch_cmd for why.
 _dict_tmux new-session -d -s $tname -c $dir -e DICTATOR_ID=$id \
-  "$(_dict_launch_cmd "$(_dict_program) --session-id $uuid")" || {
+  "$(_dict_launch_cmd "$(_dict_agent $agent cmd new "$uuid")")" || {
   print -ru2 -- 'dict: could not create the tmux session'
   return 1
 }
 
 _dict_add "$(jq -nc \
   --arg id "$id" --arg title "$title" --arg repo "$repo" --arg dir "$dir" \
-  --arg tmux "$tname" --arg cs "$uuid" --arg branch "$branch" \
+  --arg tmux "$tname" --arg agent "$agent" --arg cs "$uuid" --arg branch "$branch" \
   --arg created "$(_dict_now)" --argjson wt $worktree \
-  '{id:$id,title:$title,repo:$repo,dir:$dir,tmux:$tmux,claude_session:$cs,
+  '{id:$id,title:$title,repo:$repo,dir:$dir,tmux:$tmux,agent:$agent,session:$cs,
     worktree:$wt,branch:$branch,created:$created,note:"",phase:"new"}')"
 _dict_status_set $id running
 

@@ -18,7 +18,7 @@ class Dictator < Formula
 
   def install
     # The plugin locates itself from its own path, so a plain copy is enough.
-    prefix.install "dictator.plugin.zsh", "lib", "functions", "hooks", "tmux"
+    prefix.install "dictator.plugin.zsh", "lib", "agents", "functions", "hooks", "tmux"
     # The line above moved functions/ away; link the completion from there.
     zsh_completion.install_symlink prefix/"functions/_dict"
     doc.install "README.md"
@@ -44,6 +44,14 @@ class Dictator < Formula
           "command": "#{opt_prefix}/hooks/dict-status.sh ended" }] }]
 
       Without the hooks everything works except the state column.
+
+      Antigravity CLI (agy): merge into ~/.gemini/config/hooks.json
+
+        "dictator": {
+          "SessionStart":  [{ "type": "command", "command": "#{opt_prefix}/hooks/dict-agy.sh start" }],
+          "PreInvocation": [{ "type": "command", "command": "#{opt_prefix}/hooks/dict-agy.sh running" }],
+          "Stop":          [{ "type": "command", "command": "#{opt_prefix}/hooks/dict-agy.sh done" }]
+        }
     EOS
   end
 

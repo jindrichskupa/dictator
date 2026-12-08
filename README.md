@@ -109,6 +109,29 @@ Without the hooks everything works except the state column, which stays
 `unknown`. The hook exits silently for any Claude Code session dictator did not
 start, so your other sessions are unaffected.
 
+**3. Antigravity CLI (optional)** — with `agy` on your PATH, `dict new` asks
+which agent to run, claude on top so enter keeps it. Merge this into
+`~/.gemini/config/hooks.json`, replacing `<DICTATOR>` as above:
+
+```json
+{
+  "dictator": {
+    "SessionStart":  [{ "type": "command", "command": "<DICTATOR>/hooks/dict-agy.sh start" }],
+    "PreInvocation": [{ "type": "command", "command": "<DICTATOR>/hooks/dict-agy.sh running" }],
+    "Stop":          [{ "type": "command", "command": "<DICTATOR>/hooks/dict-agy.sh done" }]
+  }
+}
+```
+
+`SessionStart` also records the conversation id: agy cannot be given one up
+front, and without it `dict up` starts a fresh conversation instead of resuming.
+agy has no hook for permission prompts or for quitting, so its sessions never
+show `waiting` or `ended`. `dict adopt` is claude only.
+
+An agent is a file in `agents/`: `_dict_agent_<name>_bin`, `_session` (the id
+to store at creation, if the agent takes one) and `_cmd new|resume`. Adding
+`agents/opencode.zsh` adds opencode to the dialog.
+
 ## Commands
 
 | | |
@@ -327,7 +350,7 @@ status bar, a script — is another reader of the same data, not a rewrite.
 |---|---|
 | `DICTATOR_ROOTS` | `($HOME/Work $HOME/Src)` — a zsh **array** of directories to search for repositories |
 | `DICTATOR_STATE` | `~/.local/state/dictator` |
-| `DICTATOR_PROGRAM` | `claude` — the program a session starts |
+| `DICTATOR_PROGRAM` | unset — replaces the agent's binary (claude, agy); for tests |
 | `DICTATOR_SOCKET` | `dictator` — the tmux socket name |
 | `DICTATOR_TEMPLATE` | `<clone>/tmux/dictator.conf` — the tmux config template |
 | `DICTATOR_CONF` | `$DICTATOR_STATE/tmux.conf` — the generated file tmux loads |
