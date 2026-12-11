@@ -919,6 +919,15 @@ _dict_tmux has-session -t '=dict-f-1' 2>/dev/null \
   || no 'failure keeps the session open' 'alive' 'gone'
 _dict_tmux kill-session -t '=dict-f-1' 2>/dev/null
 
+t 'preview window'
+eq 'default preview keeps the old layout' 'right,50%,border-left,wrap,follow,<220(down,55%,border-top,wrap,follow)' \
+  "$(DICTATOR_PREVIEW= _dict_preview_window wrap,)"
+eq 'a size sets both layouts' 'right,30%,border-left,follow,<220(down,30%,border-top,follow)' \
+  "$(DICTATOR_PREVIEW=30% _dict_preview_window)"
+eq 'hidden starts hidden' 'right,50%,border-left,follow,hidden' "$(DICTATOR_PREVIEW=hidden _dict_preview_window)"
+eq 'a bad value falls back' 'right,50%,border-left,follow,<220(down,55%,border-top,follow)' \
+  "$(DICTATOR_PREVIEW=big _dict_preview_window 2>/dev/null)"
+
 print -r -- ""
 print -r -- "PASS=$PASS FAIL=$FAIL"
 (( FAIL == 0 ))

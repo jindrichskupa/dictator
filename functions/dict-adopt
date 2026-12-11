@@ -18,7 +18,7 @@ if [[ -z $uuid ]]; then
     | _dict_fzf adopt 'quit it where it runs first      enter  adopt      ctrl-/  preview      esc  cancel' \
         --delimiter=$'\x1f' --with-nth=2 \
         --preview="zsh -fc 'source $DICTATOR_HOME/dictator.plugin.zsh; _dict_transcript_view {1}'" \
-        --preview-window='right,50%,border-left,wrap,follow,<220(down,55%,border-top,wrap,follow)' \
+        --preview-window="$(_dict_preview_window wrap,)" \
         --bind='ctrl-/:toggle-preview' \
     | cut -d $'\x1f' -f1)
   [[ -n $uuid ]] || return 1

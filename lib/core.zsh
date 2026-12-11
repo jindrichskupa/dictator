@@ -527,20 +527,7 @@ _dict_pick() {
   # prefix-matching dict-foo against dict-foo-2.
   local preview_cmd="tmux -L $(_dict_socket) capture-pane -pt '=dict-{1}:' 2>/dev/null || echo '(not running)'"
 
-  # DICTATOR_PREVIEW: a size (30%, 60 columns) or `hidden`; ctrl-/ toggles it
-  # either way. Checked here because fzf refuses a bad spec, and in a popup that
-  # is a flash and nothing. _dict_rows read the config, but in a subshell.
-  _dict_config
-  local psize=${DICTATOR_PREVIEW:-} pwin
-  [[ -z $psize || $psize == hidden || $psize == <->(|%) ]] || {
-    print -ru2 -- "dict: DICTATOR_PREVIEW='$psize' is not a size or 'hidden', ignoring it"
-    psize=''
-  }
-  if [[ $psize == hidden ]]; then
-    pwin='right,50%,border-left,follow,hidden'
-  else
-    pwin="right,${psize:-50%},border-left,follow,<220(down,${psize:-55%},border-top,follow)"
-  fi
+  local pwin=$(_dict_preview_window)
 
   local header="type to filter by title or repo      enter  $action      esc  cancel"
   [[ -n $multi ]] && header="type to filter      tab  mark      enter  $action      esc  cancel"
@@ -572,6 +559,24 @@ _dict_pick() {
         --preview=$preview_cmd \
         --preview-window=$pwin --bind='ctrl-/:toggle-preview' \
     | cut -d $'\x1f' -f1
+}
+
+# The --preview-window spec from DICTATOR_PREVIEW: a size (30%, 60 columns) or
+# `hidden`; callers bind ctrl-/ to toggle it either way. Checked here because
+# fzf refuses a bad spec, and in a popup that is a flash and nothing.
+# $1 = extra options for both layouts, e.g. "wrap,".
+_dict_preview_window() {
+  _dict_config
+  local psize=${DICTATOR_PREVIEW:-} x=${1:-}
+  [[ -z $psize || $psize == hidden || $psize == <->(|%) ]] || {
+    print -ru2 -- "dict: DICTATOR_PREVIEW='$psize' is not a size or 'hidden', ignoring it"
+    psize=''
+  }
+  if [[ $psize == hidden ]]; then
+    print -r -- "right,50%,border-left,${x}follow,hidden"
+  else
+    print -r -- "right,${psize:-50%},border-left,${x}follow,<220(down,${psize:-55%},border-top,${x}follow)"
+  fi
 }
 
 _dict_pick_reload() { _dict_rows color '' '' "$(<$1)" }   # $1 = order file
