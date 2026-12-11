@@ -561,15 +561,16 @@ _dict_pick() {
     | cut -d $'\x1f' -f1
 }
 
-# The --preview-window spec from DICTATOR_PREVIEW: a size (30%, 60 columns) or
-# `hidden`; callers bind ctrl-/ to toggle it either way. Checked here because
-# fzf refuses a bad spec, and in a popup that is a flash and nothing.
-# $1 = extra options for both layouts, e.g. "wrap,".
+# The --preview-window spec from a size (30%, 60 columns) or `hidden`; callers
+# bind ctrl-/ to toggle it either way. Checked here because fzf refuses a bad
+# spec, and in a popup that is a flash and nothing.
+# $1 = extra options for both layouts, e.g. "wrap,"; $2 = the variable to read.
 _dict_preview_window() {
   _dict_config
-  local psize=${DICTATOR_PREVIEW:-} x=${1:-}
+  local var=${2:-DICTATOR_PREVIEW} x=${1:-}
+  local psize=${(P)var:-}
   [[ -z $psize || $psize == hidden || $psize == <->(|%) ]] || {
-    print -ru2 -- "dict: DICTATOR_PREVIEW='$psize' is not a size or 'hidden', ignoring it"
+    print -ru2 -- "dict: $var='$psize' is not a size or 'hidden', ignoring it"
     psize=''
   }
   if [[ $psize == hidden ]]; then

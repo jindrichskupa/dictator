@@ -355,7 +355,8 @@ status bar, a script — is another reader of the same data, not a rewrite.
 | `DICTATOR_TEMPLATE` | `<clone>/tmux/dictator.conf` — the tmux config template |
 | `DICTATOR_CONF` | `$DICTATOR_STATE/tmux.conf` — the generated file tmux loads |
 | `DICTATOR_VIEW` | `picker` — what `prefix S` (a bare `dict sw`) opens; `board` for the board |
-| `DICTATOR_PREVIEW` | `50%` — preview size in the sw and adopt pickers (`30%`, `60` columns) or `hidden`; `ctrl-/` toggles it |
+| `DICTATOR_PREVIEW` | `50%` — preview size in the session pickers (`30%`, `60` columns) or `hidden`; `ctrl-/` toggles it |
+| `DICTATOR_ADOPT_PREVIEW` | `50%` — the same for the adopt picker |
 | `DICTATOR_CUSTOMERS` | empty — path prefix → customer name, see below |
 
 Set them in `~/.config/dictator/config`, which is sourced if present:

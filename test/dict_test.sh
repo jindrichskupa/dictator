@@ -927,6 +927,8 @@ eq 'a size sets both layouts' 'right,30%,border-left,follow,<220(down,30%,border
 eq 'hidden starts hidden' 'right,50%,border-left,follow,hidden' "$(DICTATOR_PREVIEW=hidden _dict_preview_window)"
 eq 'a bad value falls back' 'right,50%,border-left,follow,<220(down,55%,border-top,follow)' \
   "$(DICTATOR_PREVIEW=big _dict_preview_window 2>/dev/null)"
+eq 'adopt reads its own variable' 'right,50%,border-left,wrap,follow,hidden' \
+  "$(DICTATOR_PREVIEW=30% DICTATOR_ADOPT_PREVIEW=hidden _dict_preview_window wrap, DICTATOR_ADOPT_PREVIEW)"
 
 print -r -- ""
 print -r -- "PASS=$PASS FAIL=$FAIL"
