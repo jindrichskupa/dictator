@@ -34,9 +34,9 @@ integer col=1 row=1
 # (typeset_silent is off under emulate zsh), which lands on the curses screen.
 local c line now cur head t1 t2
 local -A verb
-local -a cols ids list names
+local -a cols ids list
 local -A members
-integer i k h w cw fit x n top y
+integer i h w cw fit x n top y
 
 {
   zcurses init
@@ -110,11 +110,7 @@ integer i k h w cw fit x n top y
       UP)    (( row-- )) ;;
       u) if [[ -n $unsorted ]]; then unsorted=''; (( col > 1 )) && (( col-- ))
          else unsorted=yes; (( col++ )); fi ;;
-      c) names=()
-         for line in $cards; do f=("${(@ps:\x1f:)line}"); names+=($f[4]); done
-         names=('' ${(uio)names})
-         k=${names[(Ie)$cust]}
-         cust=$names[$(( k % $#names + 1 ))]; row=1 ;;
+      c) _dict_customer_next "$cust" $cards; cust=$REPLY row=1 ;;
       r) _board_load ;;
       '<'|'>'|b)
          [[ -n $cur ]] || continue

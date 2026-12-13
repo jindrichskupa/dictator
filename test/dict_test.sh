@@ -342,11 +342,20 @@ kanban_order() (
           _dict_cards '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
     card) _dict_cards '' '' newest | grep '^a-doing'$'\x1f' ;;
     rows) _dict_rows plain '' '' kanban | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
+    customer) _dict_cards '' '' kanban Beta | cut -d $'\x1f' -f1 | tr '\n' ' ' ;;
+    cycle) local o=$DICTATOR_STATE/order i; print -r -- kanban > $o
+          for i in 1 2 3; do
+            print -rn -- "$(_dict_pick_customer $o switch)[$(_dict_pick_reload $o | cut -d $'\x1f' -f1 | tr '\n' ' ')]"
+          done ;;
     show) _dict_rows plain | cut -d $'\x1f' -f2 ;;
   esac
 )
 eq 'kanban: customer, phase, then newest' \
    'a-new-wait a-new-dead a-doing a-none b-new b-review ' "$(kanban_order ids)"
+eq 'a customer filter keeps only their sessions' 'b-new b-review ' "$(kanban_order customer)"
+eq 'the picker steps through customers and back to all' \
+   ' switch · customer: alpha [a-new-wait a-new-dead a-doing a-none ] switch · customer: Beta [b-new b-review ] switch · customer: all [a-new-wait a-new-dead a-doing a-none b-new b-review ]' \
+   "$(kanban_order cycle)"
 eq 'kanban: blocked after review, before no phase' 'a-new-wait a-new-dead a-blocked a-none b-new b-review ' \
    "$(kanban_order ids-blocked)"
 # Locale collation ignores the separator, so a customer whose name is a prefix

@@ -224,7 +224,8 @@ The order does not change when a session changes state.
 
 In the switch picker (`prefix S`), `←` / `→` move the session under the cursor
 to the previous / next phase, `ctrl-b` blocks or unblocks it, and `ctrl-g` toggles to **kanban order**:
-customer, then phase, then newest first.
+customer, then phase, then newest first. `ctrl-t` steps through the customers, like
+`c` on the board: all, then one at a time; the border names the one shown.
 
 ## How it works
 

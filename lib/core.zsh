@@ -372,8 +372,9 @@ _dict_trunc() {   # $1 = text, $2 = width
 # $3 = order: 'newest' (default) — newest created on top, and nothing moves
 #      when a hook fires; or 'kanban' — customer, then phase (no phase last),
 #      then newest.
+# $4 = only this customer's sessions; empty for all.
 _dict_cards() {
-  local only=${1:-} alive=${2:-} order=${3:-newest}
+  local only=${1:-} alive=${2:-} order=${3:-newest} cust=${4:-}
   local S=$'\x1f'
   local -a raw
   raw=(${(f)"$(_dict_all 2>/dev/null | jq -r '[.id, (.title // ""), (.repo // .dir // ""), (.dir // ""),
@@ -410,6 +411,7 @@ _dict_cards() {
     [[ -n $alive && $state == (dead|orphan) ]] && continue
     (( ${DICT_COLUMNS[(Ie)$phase]} )) || phase='–'
     _dict_customer "$repo" $roots >/dev/null
+    [[ -n $cust && $REPLY != $cust ]] && continue
     label=$(_dict_repo_label "$repo" $roots)
     [[ $wt == true ]] && label="$label ⑂"
     # claude is the default and stays unmarked; any other agent is named.
@@ -436,6 +438,16 @@ _dict_cards() {
     keep=(${keep#*$'\t'})
   fi
   print -rl -- $keep
+}
+
+# The customer after $1 in the cycle all → each customer → all, in REPLY; empty
+# is all. The rest of the arguments are cards. Shared by the board and picker.
+_dict_customer_next() {
+  local cust=$1 line; shift
+  local -a f names
+  for line in "$@"; do f=("${(@ps:\x1f:)line}"); names+=($f[4]); done
+  names=('' ${(uio)names})
+  REPLY=$names[$(( ${names[(Ie)$cust]} % $#names + 1 ))]
 }
 
 # One row builder for both `dict ls` and the fzf picker, so they cannot drift.
@@ -502,10 +514,10 @@ _dict_pick() {
     esac
   done
 
-  # The order outlives each reload, which runs in a fresh shell: a file per
-  # picker, gone when it closes.
+  # The order and the customer filter outlive each reload, which runs in a
+  # fresh shell: files per picker, gone when it closes.
   local ofile=$(_dict_state_dir)/pick-order.$$ order=newest
-  [[ -n $kanban && -z ${DICT_PICK_LINES_ONLY:-} ]] && { print -r -- newest > $ofile; trap "rm -f ${(q)ofile}" EXIT }
+  [[ -n $kanban && -z ${DICT_PICK_LINES_ONLY:-} ]] && { print -r -- newest > $ofile; rm -f $ofile.customer; trap "rm -f ${(q)ofile} ${(q)ofile}.customer" EXIT }
 
   local -a rows
   rows=(${(f)"$(_dict_rows color "$only" "$alive" $order)"}) || true
@@ -545,12 +557,13 @@ _dict_pick() {
     keys=(--bind "right:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} next\")+$reload"
           --bind "left:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} prev\")+$reload"
           --bind "ctrl-b:track-current+execute-silent(zsh -fc \"$src; dict-phase {1} blocked\")+$reload"
-          --bind "ctrl-g:execute-silent(zsh -fc \"$src; _dict_pick_toggle ${(q)ofile}\")+$reload")
+          --bind "ctrl-g:execute-silent(zsh -fc \"$src; _dict_pick_toggle ${(q)ofile}\")+$reload"
+          --bind "ctrl-t:transform-border-label(zsh -fc \"$src; _dict_pick_customer ${(q)ofile} $action\")+first+$reload")
     # A phase key keeps the cursor on its session across the reload, once
     # (track-current). Global --track would also pin it while typing, so the
     # best match would not get focus. An fzf without --id-nth refuses to start.
     fzf --help 2>/dev/null | grep -q -- --id-nth && keys+=(--id-nth=1)
-    header="type to filter      ←/→  phase      ctrl-b  blocked      ctrl-g  kanban order      enter  $action      esc  cancel"
+    header="type to filter      ←/→  phase      ctrl-b  blocked      ctrl-g  kanban order      ctrl-t  customer      enter  $action      esc  cancel"
   fi
 
   print -rl -- $rows \
@@ -580,7 +593,16 @@ _dict_preview_window() {
   fi
 }
 
-_dict_pick_reload() { _dict_rows color '' '' "$(<$1)" }   # $1 = order file
+# $1 = order file; the customer filter, if any, is in $1.customer.
+_dict_pick_reload() { _dict_rows color '' '' "$(<$1)" "$(cat $1.customer 2>/dev/null)" }
+# Steps the filter to the next customer and prints the picker's new label.
+_dict_pick_customer() {   # $1 = order file, $2 = action
+  local -a cards
+  cards=(${(f)"$(_dict_cards)"})
+  _dict_customer_next "$(cat $1.customer 2>/dev/null)" $cards
+  print -r -- "$REPLY" > $1.customer
+  print -r -- " $2 · customer: ${REPLY:-all} "
+}
 _dict_pick_toggle() { [[ $(<$1) == kanban ]] && print -r -- newest > $1 || print -r -- kanban > $1 }
 
 # The projects directory name is derived from the path *and* a hash, so it is
