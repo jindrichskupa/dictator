@@ -833,6 +833,8 @@ command tmux -L $CONFSOCK show-options -g status-right 2>/dev/null | grep -q 'sw
   || no 'the status bar carries the key hints' 'switch' 'missing'
 eq 'destroyed sessions do not detach the client' 'detach-on-destroy off' \
    "$(command tmux -L $CONFSOCK show-options -g detach-on-destroy 2>/dev/null)"
+eq 'programs in a session can set the clipboard' 'set-clipboard on' \
+   "$(command tmux -L $CONFSOCK show-options -s set-clipboard 2>/dev/null)"
 eq 'prefix is C-a' 'prefix C-a' \
    "$(command tmux -L $CONFSOCK show-options -g prefix 2>/dev/null)"
 
