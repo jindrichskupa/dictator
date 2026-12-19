@@ -71,7 +71,7 @@ tname=dict-$id
 # would be too late, the shell would already be running without it.
 # The program is the session's first process, not something typed into a shell
 # afterwards — see _dict_launch_cmd for why.
-_dict_tmux new-session -d -s $tname -c $dir -e DICTATOR_ID=$id \
+_dict_tmux new-session -d -s $tname -c $dir -e DICTATOR_ID=$id -e DICTATOR_REPO=$repo \
   "$(_dict_launch_cmd "$(_dict_agent $agent cmd new "$uuid")")" || {
   print -ru2 -- 'dict: could not create the tmux session'
   return 1

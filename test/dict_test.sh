@@ -941,6 +941,54 @@ eq 'a bad value falls back' 'right,50%,border-left,follow,<220(down,55%,border-t
 eq 'adopt reads its own variable' 'right,50%,border-left,wrap,follow,hidden' \
   "$(DICTATOR_PREVIEW=30% DICTATOR_ADOPT_PREVIEW=hidden _dict_preview_window wrap, DICTATOR_ADOPT_PREVIEW)"
 
+t 'launch wrapper and DICTATOR_REPO'
+WRAP_REPO=$DICTATOR_STATE/orig-repo
+WRAP_WT=$DICTATOR_STATE/wt-dir
+mkdir -p $WRAP_REPO $WRAP_WT
+
+WRAPBIN=$DICTATOR_STATE/wrapper
+cat > $WRAPBIN <<WRAP_EOF
+#!/bin/sh
+{ echo "wrap_id=\$DICTATOR_ID"; echo "wrap_repo=\$DICTATOR_REPO"; echo "wrap_args=\$*"; } > $DICTATOR_STATE/wrap.out
+while [ \$# -gt 0 ]; do
+  if [ "\$1" = "--" ]; then shift; break; fi
+  shift
+done
+exec "\$@"
+WRAP_EOF
+chmod +x $WRAPBIN
+
+WRAPPROBE=$DICTATOR_STATE/wrap-probe
+cat > $WRAPPROBE <<WPROBE_EOF
+#!/bin/sh
+echo "child_pwd=\$PWD" >> $DICTATOR_STATE/wrap.out
+echo "child_args=\$*" >> $DICTATOR_STATE/wrap.out
+WPROBE_EOF
+chmod +x $WRAPPROBE
+
+_dict_add "{\"id\":\"w-1\",\"title\":\"wrapped\",\"repo\":\"$WRAP_REPO\",\"dir\":\"$WRAP_WT\",\"tmux\":\"dict-w-1\",\"claude_session\":\"\",\"worktree\":true,\"branch\":\"w-1\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+DICTATOR_PROGRAM=$WRAPPROBE \
+  DICTATOR_WRAPPER="$WRAPBIN --label \"\$DICTATOR_ID\" --workdir \"\$DICTATOR_REPO\" --" \
+  _dict_revive w-1 >/dev/null 2>&1
+
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [[ -f $DICTATOR_STATE/wrap.out ]] && grep -q '^child_args=' $DICTATOR_STATE/wrap.out && break
+  sleep 1
+done
+
+if [[ -f $DICTATOR_STATE/wrap.out ]]; then
+  ok 'wrapper ran around the agent'
+  eq 'wrapper received DICTATOR_ID'   'wrap_id=w-1'         "$(grep '^wrap_id=' $DICTATOR_STATE/wrap.out)"
+  eq 'wrapper received DICTATOR_REPO' "wrap_repo=$WRAP_REPO" "$(grep '^wrap_repo=' $DICTATOR_STATE/wrap.out)"
+  eq 'wrapper expanded flags before agent' \
+     "wrap_args=--label w-1 --workdir $WRAP_REPO -- $WRAPPROBE" \
+     "$(grep '^wrap_args=' $DICTATOR_STATE/wrap.out)"
+  eq 'child ran in worktree dir'      "child_pwd=$WRAP_WT"   "$(grep '^child_pwd=' $DICTATOR_STATE/wrap.out)"
+else
+  no 'wrapper ran around the agent' 'wrap.out written' 'nothing after 10s'
+fi
+_dict_tmux kill-session -t '=dict-w-1' 2>/dev/null
+
 print -r -- ""
 print -r -- "PASS=$PASS FAIL=$FAIL"
 (( FAIL == 0 ))

@@ -352,6 +352,7 @@ status bar, a script — is another reader of the same data, not a rewrite.
 | `DICTATOR_ROOTS` | `($HOME/Work $HOME/Src)` — a zsh **array** of directories to search for repositories |
 | `DICTATOR_STATE` | `~/.local/state/dictator` |
 | `DICTATOR_PROGRAM` | unset — replaces the agent's binary (claude, agy); for tests |
+| `DICTATOR_WRAPPER` | unset — command prefix prepended before the agent (e.g. `garm run --label "$DICTATOR_ID" --workdir "$DICTATOR_REPO" --`); expanded in the session shell where `DICTATOR_ID` and `DICTATOR_REPO` are set |
 | `DICTATOR_SOCKET` | `dictator` — the tmux socket name |
 | `DICTATOR_TEMPLATE` | `<clone>/tmux/dictator.conf` — the tmux config template |
 | `DICTATOR_CONF` | `$DICTATOR_STATE/tmux.conf` — the generated file tmux loads |

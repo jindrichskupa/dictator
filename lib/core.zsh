@@ -660,10 +660,12 @@ _dict_recent() {
 }
 
 _dict_revive() {
-  local id=$1 entry dir tname uuid cmd agent
+  local id=$1 entry dir repo tname uuid cmd agent
   entry=$(_dict_get $id) || { print -ru2 -- "dict: unknown session: $id"; return 1 }
   dir=$(print -r -- $entry | jq -r '.dir')
   [[ -d $dir ]] || { print -ru2 -- "dict: $id: directory is gone ($dir), skipped"; return 1 }
+  repo=$(print -r -- $entry | jq -r '.repo // ""')
+  [[ -n $repo ]] || repo=$dir
 
   tname=$(print -r -- $entry | jq -r '.tmux')
   if _dict_tmux has-session -t "=$tname" 2>/dev/null; then
@@ -683,7 +685,7 @@ _dict_revive() {
     return 0
   fi
 
-  _dict_tmux new-session -d -s $tname -c $dir -e DICTATOR_ID=$id \
+  _dict_tmux new-session -d -s $tname -c $dir -e DICTATOR_ID=$id -e DICTATOR_REPO=$repo \
     "$(_dict_launch_cmd "$cmd")" || return 1
   _dict_status_set $id running
   print -r -- "dict: revived $id"
@@ -749,7 +751,13 @@ _dict_session_of() {   # $1 = id
 # session — no empty shells piling up. On a non-zero exit it drops to a shell
 # instead, because a session that vanishes takes the error message with it.
 _dict_launch_cmd() {   # $1 = program plus arguments, already quoted
-  print -r -- "zsh -ic 'command -v direnv >/dev/null 2>&1 && eval \"\$(direnv export zsh)\" 2>/dev/null; $1; rc=\$?; (( rc )) && { print -u2 \"dict: exited with \$rc\"; exec zsh }'"
+  _dict_config
+  local cmd=$1
+  if [[ -n ${DICTATOR_WRAPPER:-} ]]; then
+    local wrap=${DICTATOR_WRAPPER//\'/\'\\\'\'}
+    cmd="$wrap $cmd"
+  fi
+  print -r -- "zsh -ic 'command -v direnv >/dev/null 2>&1 && eval \"\$(direnv export zsh)\" 2>/dev/null; $cmd; rc=\$?; (( rc )) && { print -u2 \"dict: exited with \$rc\"; exec zsh }'"
 }
 
 # Last activity, not creation: for deciding what is stale, "when did I last
