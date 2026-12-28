@@ -24,10 +24,13 @@ if ! _dict_tmux has-session -t "=$tname" 2>/dev/null; then
   # Offer the obvious next step instead of just refusing.
   state=$(_dict_state_of $id)
   if [[ $state == orphan ]]; then
-    print -ru2 -- "dict: '$id' has no directory any more — remove it with: dict rm $id"
-    return 1
-  fi
-  if _dict_confirm 'not running' "'$id' is not running — revive it?" yes; then
+    if [[ $(print -r -- $entry | jq -r '.worktree') != true ]]; then
+      print -ru2 -- "dict: '$id' has no directory any more — remove it with: dict rm $id"
+      return 1
+    fi
+    _dict_confirm 'worktree is gone' "recreate the worktree for '$id' and revive it?" yes || return 1
+    _dict_worktree_restore $id && _dict_revive $id || return 1
+  elif _dict_confirm 'not running' "'$id' is not running — revive it?" yes; then
     _dict_revive $id || return 1
   else
     return 1

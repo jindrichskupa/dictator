@@ -268,6 +268,41 @@ eq 'existing branch reused' 'wt-2' "$(git -C $WT2 rev-parse --abbrev-ref HEAD)"
 
 fails 'non-repo refused' _dict_worktree_add $FAKE/work/client/not-a-repo wt-3
 
+t 'worktree restore'
+WTR=$DICTATOR_STATE/worktrees/restore/wt-r
+_dict_add "{\"id\":\"wt-r\",\"title\":\"t\",\"repo\":\"$REPO\",\"dir\":\"$WTR\",\"tmux\":\"dict-wt-r\",\"worktree\":true,\"branch\":\"wt-r-branch\",\"created\":\"$(_dict_now)\",\"note\":\"\"}"
+_dict_worktree_restore wt-r >/dev/null
+eq 'missing branch is recreated' 'wt-r-branch' "$(git -C $WTR branch --show-current)"
+fails 'existing directory refused' _dict_worktree_restore wt-r
+git -C $WTR -c user.name=t -c user.email=t@t commit -q --allow-empty -m 'kept work'
+# Deleted behind git's back: the repository still has it registered.
+rm -rf $WTR
+_dict_worktree_restore wt-r >/dev/null
+eq 'existing branch keeps its commits' 'kept work' "$(git -C $WTR log -1 --format=%s)"
+rm -rf $WTR
+git -C $REPO worktree prune
+git -C $REPO worktree add -q $DICTATOR_STATE/elsewhere wt-r-branch
+fails 'branch in use elsewhere refused' _dict_worktree_restore wt-r
+[[ ! -e $WTR ]] && ok 'refusal leaves nothing behind' || no 'refusal leaves nothing behind' 'absent' 'present'
+git -C $REPO worktree remove --force $DICTATOR_STATE/elsewhere
+# dict sw end to end, minus the dialog and the tmux client.
+sw_orphan() (   # $1 = exit status of the confirmation
+  local answer=$1
+  _dict_confirm() { return $answer }
+  _dict_revive() { print -r -- "revived $1" }
+  _dict_tmux() { [[ $1 != has-session ]] }
+  dict-sw wt-r 2>&1
+)
+sw_orphan 1 >/dev/null
+[[ ! -e $WTR ]] && ok 'dict sw: no leaves it alone' || no 'dict sw: no leaves it alone' 'absent' 'present'
+SW_OUT=$(sw_orphan 0)
+[[ -d $WTR ]] && ok 'dict sw: yes recreates it' || no 'dict sw: yes recreates it' 'present' "$SW_OUT"
+eq 'dict sw: and revives the session' 1 "$(print -r -- $SW_OUT | grep -c '^revived wt-r$' | tr -d ' ')"
+git -C $REPO worktree remove --force $WTR 2>/dev/null
+_dict_set wt-r worktree false
+fails 'non-worktree session refused' _dict_worktree_restore wt-r
+_dict_remove wt-r
+
 t 'picker lines'
 LINES_OUT=$(DICT_PICK_LINES_ONLY=1 _dict_pick 2>/dev/null)
 eq 'one line per session' 4 "$(print -r -- $LINES_OUT | wc -l | tr -d ' ')"

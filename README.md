@@ -202,7 +202,7 @@ than to ask for. Close it and you are back in the conversation.
 | `✓ done` | Claude finished its turn |
 | `· ended` | the session was closed |
 | `✗ dead` | registered, but not running — usually a reboot; `dict up` it |
-| `! orphan` | its directory is gone |
+| `! orphan` | its directory is gone; `dict sw` offers to recreate a deleted worktree |
 
 The first four are written by the Claude Code hooks. `dead` and `orphan` are
 derived when the list is read, because after a reboot no hook will ever fire

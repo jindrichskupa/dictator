@@ -303,6 +303,40 @@ _dict_worktree_add() {
   print -r -- $wtpath
 }
 
+# Puts a deleted worktree back at the path in the registry. It has to be that
+# exact path: Claude files conversations by directory, so --resume finds nothing
+# from anywhere else. Uncommitted work is not coming back, only the branch.
+_dict_worktree_restore() {   # $1 = id
+  local id=$1 entry repo dir branch base
+  entry=$(_dict_get $id) || { print -ru2 -- "dict: unknown session: $id"; return 1 }
+  [[ $(print -r -- $entry | jq -r '.worktree') == true ]] || {
+    print -ru2 -- "dict: $id: not a worktree session, nothing to recreate"
+    return 1
+  }
+  repo=$(print -r -- $entry | jq -r '.repo')
+  dir=$(print -r -- $entry | jq -r '.dir')
+  branch=$(print -r -- $entry | jq -r '.branch')
+  [[ ! -e $dir ]] || { print -ru2 -- "dict: $id: already exists: $dir"; return 1 }
+  git -C $repo rev-parse --git-dir >/dev/null || return 1
+
+  # Deleted with plain rm, it is still registered and `add` would refuse. This
+  # drops that one entry; `worktree prune` would touch everybody else's too.
+  git -C $repo worktree remove --force $dir 2>/dev/null
+  mkdir -p ${dir:h}
+  if git -C $repo show-ref --verify --quiet refs/heads/$branch; then
+    git -C $repo worktree add --quiet $dir $branch || return 1
+  else
+    # The branch is gone too: the pushed copy if there is one, else a new one
+    # from the default branch.
+    for base in origin/$branch origin/HEAD origin/main origin/master HEAD; do
+      git -C $repo rev-parse --verify --quiet $base^{commit} >/dev/null && break
+    done
+    git -C $repo worktree add --quiet -b $branch $dir $base || return 1
+    print -r -- "dict: $id: branch $branch was gone, recreated from $base"
+  fi
+  print -r -- "dict: $id: worktree recreated at $dir"
+}
+
 # A repository's identity is what is left after the root: ~/Work/acme/api is
 # "acme/api", ~/Src/gitlab.com/contoso/cms/backend is "contoso/cms/
 # backend". Strip the configured root first — it is the same on every row and

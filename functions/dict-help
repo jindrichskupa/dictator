@@ -64,7 +64,7 @@ print -r -- "    ${c}◆ waiting${r}                ${b}Claude wants input or pe
 print -r -- "    ${c}✓ done${r}                   Claude finished its turn"
 print -r -- "    ${c}· ended${r}                  the session was closed"
 print -r -- "    ${c}✗ dead${r}                   registered but not running  ${d}— dict up${r}"
-print -r -- "    ${c}! orphan${r}                 its directory is gone       ${d}— dict rm${r}"
+print -r -- "    ${c}! orphan${r}                 its directory is gone       ${d}— dict sw, dict rm${r}"
 print -r -- ""
 print -r -- "  ${d}sessions live on their own tmux server:  tmux -L dictator attach${r}"
 print -r -- ""
